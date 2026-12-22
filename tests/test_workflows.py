@@ -1,6 +1,7 @@
 """Lógica dos roteiros de workflows/, com agentes de mentira."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import unittest
@@ -11,10 +12,10 @@ BRIEFING = "\n".join(t + "\nx" for t in (
     "OBJETIVO", "CONTEXTO", "ÁREA", "JÁ DESCARTADO", "CRITÉRIO DE ACEITE", "ORÇAMENTO"))
 
 
-def rodar(nome, args, respostas=None):
+def rodar(nome, args, respostas=None, demoras=None):
     r = subprocess.run(
         ["node", os.path.join(AQUI, "roda_roteiro.mjs"), os.path.join(ROTEIROS, nome)],
-        input=json.dumps({"args": args, "respostas": respostas or {}}),
+        input=json.dumps({"args": args, "respostas": respostas or {}, "demoras": demoras or {}}),
         capture_output=True, encoding="utf-8", timeout=60)
     if r.returncode:
         raise AssertionError(r.stderr)
@@ -27,6 +28,16 @@ def entrega(estado="PRONTO", divergencias="nada"):
 
 def veredito(id, resultado, motivo="vi"):
     return {"id": id, "resultado": resultado, "motivo": motivo}
+
+
+def massa(itens, respostas=None, demoras=None, **troca):
+    args = dict({"itens": itens, "briefing": BRIEFING, "agente": "x"}, **troca)
+    return rodar("em-massa.js", args, respostas, demoras)
+
+
+def ler(*partes):
+    with open(os.path.join(AQUI, "..", *partes), encoding="utf-8") as f:
+        return f.read()
 
 
 @unittest.skipUnless(shutil.which("node"), "node não instalado")
@@ -44,9 +55,9 @@ class EmMassa(unittest.TestCase):
         })["retorno"]
         self.assertEqual(r["total"], 6)
         self.assertEqual(r["aprovados"], ["a"])
-        self.assertEqual(r["refazer"], [{"id": "b", "motivo": "sobrou um"}])
+        self.assertEqual(r["refazer"], [{"id": "b", "motivo": "sobrou um", "mudou": "a.css:1"}])
         self.assertEqual([x["id"] for x in r["naoConferidos"]], ["c", "d"])
-        self.assertEqual(r["parados"], [{"id": "e", "motivo": "arquivo não existe"}])
+        self.assertEqual(r["parados"], [{"id": "e", "motivo": "arquivo não existe | cumpre", "mudou": "a.css:1"}])
         self.assertEqual(r["semResposta"], ["f"])
 
     def test_conferente_que_cai_nao_aprova_nada(self):
@@ -58,16 +69,109 @@ class EmMassa(unittest.TestCase):
     def test_agente_que_cai_aparece_como_sem_resposta(self):
         r = rodar("em-massa.js", {"itens": ["a", "b"], "briefing": BRIEFING, "agente": "x"},
                   {"fazer: a": "ERRO", "fazer: b": entrega(),
-                   "conferir: lote 1": {"vereditos": [veredito("b", "cumpre")]}})["retorno"]
-        self.assertEqual((r["aprovados"], r["semResposta"]), (["b"], ["a"]))
+                   "conferir: lote 1": {"vereditos": [veredito("b", "cumpre")]}})
+        self.assertEqual((r["retorno"]["aprovados"], r["retorno"]["semResposta"]), (["b"], ["a"]))
+        self.assertIn("fazer: a falhou: agente caiu", r["avisos"])
 
-    def test_conferente_nao_ve_o_que_o_executor_declarou(self):
-        e = entrega()
-        e["prova"] = "RODEI-E-PASSOU"
-        chamadas = rodar("em-massa.js", {"itens": ["a"], "briefing": BRIEFING, "agente": "x"},
-                         {"fazer: a": e})["chamadas"]
-        conferente = [c for c in chamadas if c["label"].startswith("conferir")][0]
-        self.assertNotIn("RODEI-E-PASSOU", conferente["pedido"])
+    def test_parado_sem_divergencia_mostra_a_prova(self):
+        r = massa(["a"], {"fazer: a": dict(entrega("PARADO"), prova="o teste não abre")})["retorno"]
+        self.assertEqual(r["parados"][0]["motivo"], "o teste não abre")
+
+    def test_conferente_nao_ve_nada_que_o_executor_escreveu(self):
+        e = {"estado": "COM RESSALVA", "mudou": "MARCA-mudou", "prova": "MARCA-prova",
+             "divergencias": "MARCA-divergencias", "extra": "MARCA-extra"}
+        item = {"id": "a", "arquivos": ["a.js"], "nota": "NOTA", "alvo": 7}
+        chamadas = massa([item], {"fazer: a": e})["chamadas"]
+        pedido = [c for c in chamadas if c["label"].startswith("conferir")][0]["pedido"]
+        self.assertNotIn("MARCA", pedido)
+        self.assertNotIn("COM RESSALVA", pedido)
+        self.assertEqual(json.loads(pedido.rsplit("\n- ", 1)[1]), item)  # todo dado do item chega
+
+    def test_grafias_do_mesmo_arquivo_sao_recusadas(self):
+        for outra in ("./src/a.css", "src\\a.css", "src//a.css", "src/./a.css", "src/a.css/", "SRC/A.css"):
+            r = massa(["src/a.css", outra])
+            self.assertIn("dois itens", r.get("erro", ""), outra)
+            self.assertEqual(r["chamadas"], [], outra)
+        self.assertNotIn("erro", massa([{"id": 1, "arquivos": ["a", "./a"]}]))
+
+    def test_item_objeto_precisa_de_arquivos(self):
+        for ruim in (None, [], [1], [" "], ""):
+            r = massa([{"id": "a", "arquivos": ruim}])
+            self.assertIn("grava a resposta num arquivo", r.get("erro", ""), ruim)
+            self.assertEqual(r["chamadas"], [])
+        self.assertIn("arquivos", massa([{"id": "a"}]).get("erro", ""))
+
+    def test_texto_em_arquivos_vira_lista_de_um(self):
+        r = massa([{"id": "1", "arquivos": "src/a.css"}])
+        self.assertNotIn("erro", r)
+        self.assertIn('"arquivos":["src/a.css"]', r["chamadas"][0]["pedido"])
+
+    def test_ressalva_nao_some_quando_aprovado(self):
+        r = massa(["a", "b", "c"], {
+            "fazer: a": dict(entrega("COM RESSALVA"), prova="item 2: não conferi"),
+            "fazer: b": entrega(divergencias="mexi além"), "fazer: c": entrega(divergencias="Nada."),
+            "conferir: lote 1": {"vereditos": [veredito(i, "cumpre") for i in "abc"]},
+        })["retorno"]
+        self.assertEqual(r["aprovados"], ["a", "b", "c"])
+        self.assertEqual([x["id"] for x in r["ressalvas"]], ["a", "b"])
+        self.assertIn("item 2: não conferi", r["ressalvas"][0]["texto"])
+        self.assertEqual(r["ressalvas"][1]["texto"], "mexi além")
+
+    def test_area_e_relatorio_do_item_vencem_o_briefing_do_piloto(self):
+        pedido = massa([{"id": "menu", "arquivos": ["src/menu.css"]}],
+                       briefing=BRIEFING + "\nPode editar: src/botao.css. Detalhe em frente-1.md")["chamadas"][0]["pedido"]
+        for trecho in ("só a lista \"arquivos\"", "mesmo que o briefing cite outro arquivo",
+                       "não grave arquivo"):
+            self.assertIn(trecho, pedido)
+        guia = ler("references", "workflow.md")
+        for trecho in ("só os arquivos do SEU ITEM", "sem o nome do item", "valha para todos"):
+            self.assertIn(trecho, guia)
+
+    def test_porlote_so_inteiro_de_1_a_20(self):
+        # 0 e negativo travavam em laço sem fim no roteiro antigo: aqui estouram o tempo de rodar().
+        for valor in (2.5, "5", 21, None, -1, 0):
+            r = massa(["a"], porLote=valor)
+            self.assertIn("porLote", r.get("erro", ""), valor)
+            self.assertEqual(r["chamadas"], [])
+        for valor in (1, 20):
+            self.assertNotIn("erro", massa(["a"], porLote=valor))
+
+    def test_teto_de_mil_agentes(self):
+        r = massa([str(i) for i in range(900)])
+        self.assertIn("Divida", r.get("erro", ""))
+        self.assertEqual(r["chamadas"], [])
+        self.assertNotIn("erro", massa([str(i) for i in range(833)]))  # 833 + 167 = 1000
+        self.assertIn("erro", massa([str(i) for i in range(834)]))
+
+    def test_so_confere_depois_que_todos_terminaram(self):
+        r = massa(["a", "b"], {"fazer: a": entrega(), "fazer: b": entrega()},
+                  {"fazer: b": 100}, porLote=1)
+        ordem = r["eventos"]
+        self.assertLess(ordem.index("fim fazer: b"), ordem.index("início conferir: lote 1"))
+
+    def test_erro_do_conferente_vai_para_o_log(self):
+        for nome, args, respostas in (
+                ("em-massa.js", {"itens": ["a"], "briefing": BRIEFING, "agente": "x"},
+                 {"fazer: a": entrega(), "conferir: lote 1": "ERRO"}),
+                ("auditoria.js", {"alvo": "src", "dimensoes": [{"nome": "x", "procurar": "y"}]},
+                 {"procurar: x": {"achados": [ACHADO], "deixeiDeFora": 0, "naoOlhei": "nada"},
+                  "derrubar: x": "ERRO"})):
+            r = rodar(nome, args, respostas)
+            self.assertTrue(any("agente caiu" in a for a in r["avisos"]), nome)
+            self.assertEqual(len(r["retorno"]["naoConferidos"]), 1, nome)
+
+    def test_guia_lista_o_que_os_roteiros_aceitam_e_devolvem(self):
+        guia = ler("references", "workflow.md")
+        codigo = " ".join(re.findall(r"`([^`\n]+)`", guia))
+        for campo in ("itens", "id", "arquivos", "nota", "briefing", "agente", "contrato", "modelo",
+                      "esforco", "modeloConferencia", "porLote", "alvo", "dimensoes", "contexto", "maximo",
+                      "total", "aprovados", "refazer", "naoConferidos", "parados", "semResposta", "ressalvas",
+                      "motivo", "mudou", "texto", "confirmados", "derrubados", "dimensoesSemResposta",
+                      "foraDoLimite", "naoOlhado", "titulo", "arquivo", "linha", "dimensao", "prova",
+                      "caso", "gravidade", "resultado"):
+            self.assertRegex(codigo, rf"\b{campo}\b")
+        self.assertIn("arquivo de saída", guia)
+        self.assertIn("a execução inteira termina com erro", guia)
 
     def test_modelo_e_esforco_sempre_explicitos(self):
         for nome, args, respostas in (
@@ -82,8 +186,8 @@ class EmMassa(unittest.TestCase):
 
     def test_sem_plugin_manda_ler_o_contrato(self):
         chamadas = rodar("em-massa.js", {"itens": ["a"], "briefing": BRIEFING,
-                                         "contrato": "/x/contrato-da-frente.md"})["chamadas"]
-        self.assertTrue(chamadas[0]["pedido"].startswith("Antes de tudo, leia e siga /x/contrato"))
+                                         "contrato": "/x/agents/frente.md"})["chamadas"]
+        self.assertTrue(chamadas[0]["pedido"].startswith("Antes de tudo, leia e siga /x/agents/frente.md."))
         self.assertNotIn("agentType", chamadas[0])
 
     def test_recusas(self):
@@ -119,10 +223,16 @@ class Auditoria(unittest.TestCase):
         ret = r["retorno"]
         self.assertEqual([a["titulo"] for a in ret["confirmados"]], ["quatro", "um"])
         self.assertEqual([a["titulo"] for a in ret["naoConferidos"]], ["três"])
-        self.assertEqual([a["titulo"] for a in ret["derrubados"]], ["dois"])
+        self.assertEqual(ret["derrubados"],
+                         [{"titulo": "dois", "arquivo": "a.js", "linha": 3, "dimensao": "x", "prova": "p"}])
         self.assertEqual(ret["dimensoesSemResposta"], ["z"])
         self.assertEqual((ret["foraDoLimite"], ret["naoOlhado"]), (2, ["x: pasta legado"]))
         self.assertTrue(r["avisos"], "corte não pode ser calado")
+
+    def test_pede_caso_e_prova_curtos(self):
+        fonte = ler("workflows", "auditoria.js")
+        self.assertIn("em até 50 palavras", fonte)
+        self.assertIn("em até 30 palavras", fonte)
 
     def test_sem_achado_nao_chama_conferente(self):
         r = rodar("auditoria.js", {"alvo": "src", "dimensoes": [{"nome": "x", "procurar": "y"}]},
