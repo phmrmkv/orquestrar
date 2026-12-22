@@ -1,12 +1,14 @@
 # Diário da orquestração
 
-O diário é a memória que sobra quando a conversa é compactada, a sessão cai ou outra pessoa assume. Fica em `.orquestracao/<AAAA-MM-DD>-<tema>/diario.md`, na raiz do projeto, junto com o relatório de cada frente (`frente-N.md`).
+O diário é a memória que sobra quando a conversa é compactada, a sessão cai ou outra pessoa assume. Fica em `.orquestracao/<AAAA-MM-DD>-<tema>/diario.md`, na raiz do projeto, junto com os relatórios que não couberam na resposta (`frente-N.md`).
 
-Mantenha a pasta fora do Git sem mexer no `.gitignore` do projeto:
+Antes do primeiro arquivo, crie `.orquestracao/.gitignore` com uma linha só:
 
 ```
-echo .orquestracao/ >> "$(git rev-parse --git-common-dir)/info/exclude"
+*
 ```
+
+A pasta inteira some do Git, sem mexer no `.gitignore` do projeto.
 
 ## Modelo
 

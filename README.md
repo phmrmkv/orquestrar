@@ -60,7 +60,7 @@ Se a tarefa for pequena, ela resolve direto, sem abrir agente.
 | --- | --- |
 | [SKILL.md](SKILL.md) | O método, lido por quem coordena |
 | [agents/](agents) | `frente` executa, `leitor` levanta fatos, `revisor` confere com contexto limpo |
-| [hooks/](hooks/hooks.json) | Segura o disparo de um agente com briefing incompleto e diz o que falta |
+| [hooks/](hooks/hooks.json) | Segura o disparo de uma frente (`Frente N: ...`) com briefing incompleto e diz o que falta. Não mexe nos outros agentes que você usa |
 | [workflows/](workflows) | `em-massa` (muitos itens iguais) e `auditoria` (achar e tentar derrubar cada achado) |
 | [scripts/licoes.py](scripts/licoes.py) | Busca só as lições que servem ao trabalho e registra as novas |
 | [scripts/custo.py](scripts/custo.py) | Mostra quanto cada agente e o coordenador gastaram |
@@ -89,10 +89,21 @@ São contagens do uso de uma pessoa (582 briefings; nas refações, uma amostra 
 
 ## Atualizar e remover
 
+No Claude Code:
+
 ```
 claude plugin update orquestrar@orquestrar
 claude plugin uninstall orquestrar@orquestrar
 ```
+
+Instalada com `npx skills`:
+
+```
+npx skills update orquestrar -g
+npx skills remove orquestrar -g
+```
+
+O perfil e as suas lições ficam em `~/.claude/orquestrar/` e não são apagados.
 
 ## Testar e melhorar
 

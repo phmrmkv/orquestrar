@@ -6,8 +6,10 @@ Entrega ruim quase nunca chega com cara de ruim. Chega com "tudo passou", um rel
 
 1. **O estado declarado.** `PRONTO`: confira. `COM RESSALVA`: leia a ressalva primeiro, porque pode ser um item não cumprido. `PARADO`: resolva a causa antes de reenviar (falta contexto, tarefa grande demais, premissa falsa). Reenviar igual repete o resultado.
 2. **"Divergências" e "Além do pedido".** É ali que aparece o erro do briefing e o que entrou sem ninguém pedir.
-3. **O que mudou de fato.** `git status` e `git diff` contra a ÁREA liberada. Arquivo fora da área volta, mesmo que esteja certo.
+3. **O que mudou de fato.** `git status` e `git diff` contra a ÁREA liberada. O `diff` não mostra arquivo novo: abra os que o `status` marca com `??`. Arquivo fora da área volta, mesmo que esteja certo.
 4. **O critério de aceite, item a item**, com a prova rodada por você.
+
+Faça tudo isso numa passada: leituras e provas na mesma mensagem, veredito na seguinte. Cada mensagem a mais relê a conversa inteira.
 
 ## Grau de verificação
 
@@ -39,9 +41,9 @@ Anote no diário e no relatório final o grau de cada item. Nunca suba o grau po
 
 ## Quando chamar um revisor
 
-Chame quando a entrega vai ao ar, mexe com dinheiro, acesso, dados pessoais, migração ou texto com valor legal, ou quando você mesmo escreveu. Para o resto, a sua conferência basta.
+Chame quando a entrega vai ao ar agora, cobra ou paga alguém, controla acesso, grava dado pessoal, migra dados ou tem valor legal. Vale também para o que você mesmo escreveu: ninguém vê bem o próprio erro. Código que só calcula, valida, formata ou lê arquivo não entra, mesmo que o assunto seja dinheiro: a sua conferência basta. Num teste nosso, revisar cinco módulos assim dobrou o tempo e quase não mudou o resultado.
 
-- **Limpo:** o revisor recebe o diff, o pedido original e o critério. Não recebe a sua conclusão nem o relatório da frente.
+- **Limpo:** o revisor recebe o diff, a lista dos arquivos novos, o pedido original e o critério. Não recebe a sua conclusão nem o relatório da frente.
 - **Congelado:** não edite a área enquanto ele lê.
 - **Achado é alegação também.** Abra cada um antes de mandar corrigir. Descarte o que é gosto e o que foge do pedido.
 - **Uma frente corrige todos os achados aceitos.** Várias correções em paralelo sobre o mesmo código se atropelam.
