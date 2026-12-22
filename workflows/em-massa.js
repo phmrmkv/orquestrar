@@ -21,7 +21,51 @@ const {
 } = args || {}
 
 const TITULOS = ['OBJETIVO', 'CONTEXTO', 'ÁREA', 'JÁ DESCARTADO', 'CRITÉRIO DE ACEITE', 'ORÇAMENTO']
-const faltam = TITULOS.filter(titulo => !String(briefing || '').includes(titulo))
+// Mesma regra de scripts/confere_briefing.py: título começando a própria linha e com conteúdo.
+// Linha do modelo da skill que ficou por preencher não conta.
+const DO_MODELO = new Set([
+  'Conferido: <fato> (<arquivo:linha ou comando>)',
+  'Suposição, confira antes de usar: <fato>',
+  'Decidido, não reabra: <decisão>, porque <motivo>',
+  '<uma frase: o que existe no fim e para quê>',
+  'Pode editar: <arquivos>. Não toque: <arquivos>. Parte de: <branch e commit>.',
+  '<caminho tentado e por que não serve, ou "nada">',
+  '<uma lição por linha, ou "nada">',
+  '1. <item verificável> | prova: <comando, arquivo, medida ou captura>',
+  'Até <200> palavras, na forma do seu contrato. <Não cabe? Detalhe em CAMINHO COMPLETO/frente-N.md>',
+  'Pare e relate após <N> chamadas, após 2 tentativas sem avanço ou se o trabalho for maior que o descrito.',
+])
+const TITULO = /^(objetivo|contexto|area|ja descartado|criterios? de aceit(?:e|acao)|orcamento|relatorio|cuidados)\s*(?:\([^)]*\))?\s*(?::(.*))?$/
+const semAcento = texto => texto.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+const temConteudo = texto => !DO_MODELO.has(texto.trim()) && /[\p{L}\p{N}]/u.test(texto)
+// "criterios de aceitacao" e "criterio de aceite" são o mesmo campo.
+const campo = titulo => titulo.replace(/^criterio.*/, 'criterio de aceite')
+
+const preenchidos = texto => {
+  const campos = new Set()
+  let atual = null
+  let emLista = false
+  for (const linha of texto.split(/\r\n|\r|\n/)) {
+    const semNegrito = linha.replace(/\*\*/g, '').trim()
+    const prefixo = semNegrito.match(/^(?:(?:#+|\d{1,2}[.)]|[-*])\s*)*/)[0]
+    const limpo = semNegrito.slice(prefixo.length)
+    const achado = semAcento(limpo).match(TITULO)
+    if (achado) {
+      const marcador = prefixo.trim().replace(/^#+|#+$/g, '').trim() !== ''
+      const valor = achado[2] ? limpo.slice(limpo.indexOf(':') + 1) : ''
+      // "- Área: vendas" dentro de um campo pode ser conteúdo dele: na dúvida, conta para os dois.
+      if (atual && marcador && !emLista && limpo !== limpo.toUpperCase() && temConteudo(valor)) campos.add(atual)
+      atual = campo(achado[1])
+      emLista = marcador
+      if (temConteudo(valor)) campos.add(atual)
+    } else if (atual && !DO_MODELO.has(linha.trim()) && temConteudo(limpo)) {
+      campos.add(atual)
+    }
+  }
+  return campos
+}
+const cheios = preenchidos(String(briefing || ''))
+const faltam = TITULOS.filter(titulo => !cheios.has(semAcento(titulo)))
 if (!Array.isArray(itens) || !itens.length) throw new Error('args.itens precisa ser uma lista com pelo menos 1 item')
 if (faltam.length) throw new Error('Briefing incompleto. Falta: ' + faltam.join(', '))
 if (!agente && !contrato) throw new Error('Passe args.agente ("orquestrar:frente") ou args.contrato (caminho de agents/frente.md)')
@@ -41,19 +85,24 @@ const lista = itens.map((item, i) => {
 })
 
 // Dois agentes ao mesmo tempo no mesmo arquivo estragam o trabalho dos dois.
-const normalizar = caminho => caminho.replace(/\\/g, '/').replace(/\/{2,}/g, '/')
-  .replace(/(^|\/)(\.\/)+/g, '$1').replace(/\/$/, '').toLowerCase()
+// O caminho vira pedaços, sem ".", barra sobrando nem ".." que dê para resolver.
+const pedacos = caminho => caminho.trim().replace(/\\/g, '/').toLowerCase().split('/').reduce((partes, p, i) => {
+  if (p === '..' && partes.length && !['', '..'].includes(partes[partes.length - 1])) partes.pop()
+  else if (p !== '.' && (p !== '' || i === 0)) partes.push(p)
+  return partes
+}, [])
+// Igual ou pasta que contém. "." contém o que é relativo e não sobe.
+const contem = (a, b) => a.every((p, i) => p === b[i]) && b[a.length] !== '..' && (a.length > 0 || b[0] !== '')
 const ids = new Set()
-const dono = new Map()
+const vistos = []
 for (const { id, arquivos } of lista) {
   if (ids.has(id)) throw new Error(`O id "${id}" aparece em dois itens. Junte os dois num item só.`)
   ids.add(id)
   for (const arquivo of arquivos) {
-    const chave = normalizar(arquivo)
-    if (dono.has(chave) && dono.get(chave) !== id) {
-      throw new Error(`"${arquivo}" aparece em dois itens (${dono.get(chave)} e ${id}). Junte os dois num item só.`)
-    }
-    dono.set(chave, id)
+    const partes = pedacos(arquivo)
+    const outro = vistos.find(v => v.id !== id && (contem(v.partes, partes) || contem(partes, v.partes)))
+    if (outro) throw new Error(`"${arquivo}" aparece em dois itens (${outro.id} e ${id}). Junte os dois num item só.`)
+    vistos.push({ id, partes })
   }
 }
 
@@ -113,10 +162,17 @@ ${lote.map(({ item }) => `- ${JSON.stringify(item)}`).join('\n')}`,
   { label: `conferir: lote ${n + 1}`, phase: 'Conferir', schema: VEREDITOS, model: modeloConferencia, effort: 'medium' })
 
 // Primeiro tudo é feito; só depois se confere, para ninguém julgar código pela metade.
-const entregas = await parallel(lista.map(item => () => executar(item).catch(erro => {
-  log(`fazer: ${item.id} falhou: ${erro.message}`)
-  return null
-})))
+const entregas = await parallel(lista.map(item => async () => {
+  let entrega = null
+  let falha = 'sem resposta'
+  try {
+    entrega = await executar(item)
+  } catch (erro) {
+    falha = erro.message
+  }
+  if (!entrega) log(`fazer: ${item.id} falhou: ${falha}`)
+  return entrega
+}))
 const linhas = lista.map((item, i) => ({ item, entrega: entregas[i] }))
 
 const parado = l => l.entrega?.estado === 'PARADO'

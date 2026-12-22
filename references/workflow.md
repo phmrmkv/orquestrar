@@ -48,12 +48,12 @@ Item só de leitura também precisa de um arquivo, onde o agente grava a respost
 | Campo | O que é |
 | --- | --- |
 | `itens` | Lista de textos (cada um é o `id` e o único arquivo) ou de objetos `{ id, arquivos, nota }`. Sem `id`, vale a posição. Em objeto, `arquivos` é obrigatório e não pode ser vazio; um texto vira lista de um. `nota` e qualquer outro campo seu são opcionais e chegam aos dois agentes |
-| `briefing` | Com OBJETIVO, CONTEXTO, ÁREA, JÁ DESCARTADO, CRITÉRIO DE ACEITE e ORÇAMENTO |
+| `briefing` | Com OBJETIVO, CONTEXTO, ÁREA, JÁ DESCARTADO, CRITÉRIO DE ACEITE e ORÇAMENTO, cada título começando a própria linha e com conteúdo (a regra do gancho) |
 | `agente` ou `contrato` | Um dos dois |
 | `modelo`, `esforco`, `modeloConferencia` | Opcionais; padrão `sonnet`, `medium`, `sonnet` |
 | `porLote` | Itens por conferente: inteiro de 1 a 20, padrão 5 |
 
-O roteiro recusa, antes de gastar: briefing incompleto, `id` repetido, item que divide arquivo com outro (barra, `./`, `//`, barra final e caixa não diferenciam) e lista em que itens mais lotes passam de 1.000. Itens que dividem arquivo viram um item só; lista grande demais, divida em mais de uma execução.
+O roteiro recusa, antes de gastar: briefing incompleto, `id` repetido, item que divide arquivo com outro ou tem pasta que contém arquivo de outro item (barra, `./`, `//`, `..`, barra final, espaço nas pontas e caixa não diferenciam) e lista em que itens mais lotes passam de 1.000. Itens que dividem arquivo viram um item só; lista grande demais, divida em mais de uma execução.
 
 4. **Leia o retorno inteiro.** Se ele chegar cortado, o retorno completo fica no arquivo de saída que a ferramenta informa.
 
@@ -67,7 +67,7 @@ O roteiro recusa, antes de gastar: briefing incompleto, `id` repetido, item que 
 | `semResposta` | Os `id` cujo executor não respondeu |
 | `ressalvas` | `{ id, texto }`: declarou COM RESSALVA ou divergência, mesmo que aprovado. Leia antes de dar por pronto |
 
-Se vários falharam pelo mesmo motivo, o defeito é do briefing. Agente que cai aparece no `log()`, com o erro.
+Se vários falharam pelo mesmo motivo, o defeito é do briefing. Agente que não responde ou falha aparece no `log()`, com o nome do item (na auditoria, o da dimensão), e o resto segue.
 
 5. **Confira por amostra:** o maior, o mais estranho e o último. Veja no `git status` se só mudaram os arquivos dos itens, e rode as conferências do conjunto.
 
@@ -94,7 +94,7 @@ Workflow({
 | Campo | O que traz |
 | --- | --- |
 | `confirmados`, `naoConferidos` | Achados com `titulo`, `arquivo`, `linha`, `caso`, `gravidade`, `dimensao`, `resultado` e `prova` |
-| `derrubados` | Só `titulo`, `arquivo`, `linha`, `dimensao` e `prova` |
+| `derrubados` | Só `titulo`, `arquivo`, `linha`, `gravidade`, `dimensao` e `prova`: veja o que foi descartado e discorde se for o caso |
 | `dimensoesSemResposta` | Nomes das dimensões que não voltaram |
 | `foraDoLimite` | Quantos achados passaram de `maximo` |
 | `naoOlhado` | O que cada dimensão deixou sem olhar |
@@ -110,5 +110,5 @@ De 3 a 6 dimensões que não se repetem costumam bastar. Escreva em `contexto` o
 - Resposta com `schema`: texto livre obriga você a reler tudo.
 - `agent()` devolve `null` se for parado no meio ou bater num erro de API sem volta. Se falhar de outro jeito (trava em todas as tentativas, ou não responde no `schema`), dentro de `parallel()` ou `pipeline()` vira `null` e o resto segue; aguardado direto, a execução inteira termina com erro. Conte os que faltaram e mostre.
 - Limite, amostra e corte aparecem no `log()`. Corte calado parece cobertura completa.
-- O gancho da skill não vê o que sai de um roteiro. Confira o briefing dentro dele, como fazem os dois acima.
+- O gancho da skill não vê o que sai de um roteiro. Confira o briefing dentro dele, como faz o `em-massa.js`.
 - Parou no meio? `resumeFromRunId` aproveita o que já terminou.
