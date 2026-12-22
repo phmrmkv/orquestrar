@@ -405,9 +405,9 @@ class Defeitos(Base):
         saida = self.nova(caminho, "Dar uma worktree para cada frente")[1]
         comando = saida.split("repetição: ")[1].splitlines()[0]
         interprete = "python" if os.name == "nt" else "python3"
-        self.assertTrue(comando.startswith("%s '%s' repetir '" % (
+        self.assertTrue(comando.startswith('%s "%s" repetir "' % (
             interprete, os.path.abspath(licoes.__file__))), comando)
-        partes = [p.strip("'") for p in re.findall(r"'[^']*'|\S+", comando)]
+        partes = [p.strip('"') for p in re.findall(r'"[^"]*"|\S+', comando)]
         feito = subprocess.run(
             [sys.executable] + partes[1:], cwd=self.casa_existente(),
             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
@@ -416,9 +416,13 @@ class Defeitos(Base):
         self.assertIn(b"(4x)", feito.stdout)
 
     def test_texto_de_fora_nao_vira_comando(self):
-        self.assertEqual(licoes.entre_aspas("$(x) `y`"), "'$(x) `y`'")
-        self.assertEqual(licoes.entre_aspas("d'água"),
-                         "'d''água'" if os.name == "nt" else "'d'\\''água'")
+        for c in '"`$%!\u201c\u201d\u201e\n\x1b':
+            licao = {"cuidado": "abra a captura%s; echo x; %s" % (c, c), "arquivo": "licoes.md"}
+            comando = licoes.comando_repetir(licao)
+            self.assertIn('repetir "abra a captura" --arquivo "', comando)
+            self.assertEqual(comando.count('"'), 6, comando)
+            licao["arquivo"] = os.path.join("pasta%sx" % c, "licoes.md")
+            self.assertNotIn("python", licoes.comando_repetir(licao), "caminho com %r" % c)
         caminho = self.criar(CABECALHO + "| 01/01/2026 | p | x | \x1b[31mpublicação\x07 |\n")
         saida = self.rodar("buscar", "publicação", "--arquivo", caminho)[1]
         self.assertIn("publicação", saida)

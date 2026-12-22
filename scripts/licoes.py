@@ -459,22 +459,24 @@ def parecida(cuidado, licoes):
     return melhor
 
 
+# O que bash, PowerShell ou cmd ainda interpretam dentro de aspas duplas.
+# O PowerShell aceita as aspas curvas como se fossem retas.
+INTERPRETADO = '"`$%!\u201c\u201d\u201e\x00-\x1f\x7f-\x9f'
+
+
 def trecho_de(texto):
     """Pedaço do cuidado que dá para colar entre aspas em qualquer terminal."""
-    pedacos = re.split(r'["`$\\|%!<>]+', texto)
+    pedacos = re.split(r"[%s\\|<>]+" % INTERPRETADO, texto)
     return max(pedacos, key=len).strip()[:60].strip()
 
 
-def entre_aspas(texto):
-    """Aspas simples: nem bash nem PowerShell executam o que está dentro."""
-    return "'%s'" % CONTROLE.sub("", texto).replace("'", "''" if os.name == "nt" else "'\\''")
-
-
 def comando_repetir(licao):
-    """Comando que funciona colado de qualquer pasta."""
-    return "%s %s repetir %s --arquivo %s" % (
-        "python" if os.name == "nt" else "python3", entre_aspas(os.path.abspath(__file__)),
-        entre_aspas(trecho_de(licao["cuidado"])), entre_aspas(os.path.abspath(licao["arquivo"])))
+    """Comando para colar de qualquer pasta. Caminho que o terminal interpretaria não vira comando."""
+    script, arquivo = os.path.abspath(__file__), os.path.abspath(licao["arquivo"])
+    if re.search("[%s]" % INTERPRETADO, script + arquivo):
+        return "use repetir com um trecho dela e o mesmo --arquivo."
+    return '%s "%s" repetir "%s" --arquivo "%s"' % (
+        "python" if os.name == "nt" else "python3", script, trecho_de(licao["cuidado"]), arquivo)
 
 
 def nova(args):
