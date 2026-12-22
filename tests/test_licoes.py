@@ -10,7 +10,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -33,6 +36,8 @@ BASE = (
     + "| 09/02/2026 | painel | Gráfico vazio | Testar os filtros do painel |\n"
     + "\nFim."
 )
+# O que Base.nova grava.
+NOVA = "| 10/03/2026 | cli | Quebrou | Fixar a versão da ferramenta |\n"
 
 
 class Base(unittest.TestCase):
@@ -79,6 +84,12 @@ class Base(unittest.TestCase):
 
     def lidas(self, caminho):
         return licoes.ler([caminho])[0]
+
+    def travar(self, caminho, idade=0):
+        """A trava de outro processo, criada há `idade` segundos."""
+        with open(caminho + ".lock", "wb") as f:
+            f.write(b"outro")
+        os.utime(caminho + ".lock", (time.time() - idade,) * 2)
 
 
 class Leitura(Base):
@@ -145,6 +156,18 @@ class Busca(Base):
         dados = json.loads(self.rodar("buscar", "palavra", "--n", "1", "--json",
                                       "--arquivo", caminho)[1])
         self.assertEqual((dados["mostradas"], dados["total"]), (1, 2))
+
+    def test_n_curto(self):
+        caminho = self.criar(CABECALHO + "| 01/01/2026 | p | a | fila |\n" * 3)
+        for opcao in ("-n", "--n"):
+            saida = self.rodar("buscar", "fila", opcao, "2", "--arquivo", caminho, "--sem-gerais")[1]
+            self.assertIn("2 de 3 lições", saida, opcao)
+
+    def test_opcao_desconhecida_diz_onde_ver_as_certas(self):
+        codigo, _, erro = self.rodar("buscar", "fila", "--max", "2")
+        self.assertEqual(codigo, 2)
+        self.assertIn("argumentos desconhecidos: --max", erro)
+        self.assertIn("<comando> --help", erro)
 
     def test_sem_resultado_sai_com_zero(self):
         codigo, saida, _ = self.rodar("buscar", "zebra", "--arquivo", self.criar())
@@ -431,6 +454,252 @@ class Defeitos(Base):
     def casa_existente(self):
         os.makedirs(self.casa, exist_ok=True)
         return self.casa
+
+    def test_completa_nao_manda_no_terminal(self):
+        caminho = self.criar(CABECALHO + "| 01/01/2026 | p\x1b | a\x1b[2J\x07 | \x9bpublicação\x07 |\n")
+        saida = self.rodar("buscar", "publicação", "--completa", "--arquivo", caminho)[1]
+        self.assertIn("p] publicação\n    O que aconteceu: a[2J\n", saida)
+        self.assertNotRegex(saida, "[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+
+    def test_negacao_a_mais_e_outra_licao(self):
+        base = "ode a suíte inteira sem o cache do navegador"
+        caminho = self.criar(CABECALHO + "| 01/01/2026 | p | a | R%s |\n" % base)
+        self.assertEqual(self.nova(caminho, "R%s!" % base)[0], 1)  # repetida de verdade
+        self.assertEqual(self.nova(caminho, "Não r" + base)[0], 0)
+        self.assertEqual(self.nova(caminho, "Nunca r" + base)[0], 1)  # a mesma do "não"
+        self.assertEqual(len(self.lidas(caminho)), 2)
+
+    def test_comando_sugerido_serve_so_para_a_licao(self):
+        comeco = "Conferir no navegador, com a sessão do cliente aberta e o cache limpo, "
+        caminho = self.criar(CABECALHO + "| 01/01/2026 | p | x | %so total do mês |\n" % comeco
+                             + "| 01/01/2026 | p | x | %sa tela de entrada |\n" % comeco)
+        saida = self.nova(caminho, comeco + "a tela de entrada")[1]
+        comando = saida.split("repetição: ")[1].splitlines()[0]
+        partes = [p.strip('"') for p in re.findall(r'"[^"]*"|\S+', comando)]
+        codigo, _, erro = self.rodar(*partes[2:])
+        self.assertEqual(codigo, 0, comando + erro)
+        self.assertEqual([l["vezes"] for l in self.lidas(caminho)], [1, 2])
+        # Uma contém a outra; só muda o projeto; só muda a data; iguais em tudo.
+        for uma, outra, trecho in (
+                ("01/01/2026 | p | Sumiu | Rode --tudo", "01/01/2026 | p | x | Rode --tudo já", "Sumiu"),
+                ("01/01/2026 | api | x | Rode", "01/01/2026 | loja | x | Rode", "api"),
+                ("01/01/2026 | p | x | Rode", "02/01/2026 | p | x | Rode", "01/01/2026"),
+                ("01/01/2026 | p | x | Rode", "01/01/2026 | p | x | Rode", None)):
+            duas = licoes.extrair(CABECALHO + "| %s |\n| %s |\n" % (uma, outra), "licoes.md")
+            sugerido = licoes.comando_repetir(duas[0], duas)
+            self.assertIn('repetir "%s"' % trecho if trecho else "um trecho que só ela tem", sugerido)
+
+
+class TabelaCerta(Base):
+    """Nem toda tabela que começa em "Data" é de lições."""
+
+    HISTORICO = ("| Data | Versao | Autor | Mudanca |\n| --- | --- | --- | --- |\n"
+                 "| 04/02/2026 | 1.2 | ana | novo relatório |\n\n")
+
+    def texto_de(self, caminho):
+        return self.bytes_de(caminho).decode("utf-8")
+
+    def test_historico_alheio_antes(self):
+        caminho = self.criar(self.HISTORICO + BASE)
+        self.assertEqual([l["projeto"] for l in self.lidas(caminho)], ["loja", "api", "painel"])
+        self.assertIn("Nenhuma", self.rodar("buscar", "relatório", "--arquivo", caminho)[1])
+        self.assertEqual(self.rodar("repetir", "novo relatório", "--arquivo", caminho)[0], 1)
+        self.assertEqual(self.texto_de(caminho), self.HISTORICO + BASE)
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertEqual(self.texto_de(caminho), self.HISTORICO + BASE.replace(
+            "| 01/02/2026", NOVA + "| 01/02/2026"))
+
+    def test_so_historico_alheio_ganha_uma_de_licoes(self):
+        caminho = self.criar(self.HISTORICO)
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertEqual(self.texto_de(caminho), self.HISTORICO + "\n" + CABECALHO + NOVA)
+
+    def test_cabecalho_com_negrito_e_crase(self):
+        linha = "| 01/01/2026 | p | a | c |\n"
+        for nome in ("`Data`", "**`DATA`**", "__data__", "**Data**"):
+            cabecalho = CABECALHO.replace("Data", nome).replace("Cuidado", "**Cuidado**")
+            self.assertEqual(len(licoes.extrair(cabecalho + linha, "")), 1, nome)
+        caminho = self.criar(cabecalho + linha)
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertEqual(self.texto_de(caminho), cabecalho + NOVA + linha)
+
+    def test_sem_cuidado_vale_a_primeira_de_data_e_projeto(self):
+        primeira = self.HISTORICO + "| **Data** | Projeto | Erro | Lição |\n|---|---|---|---|\n"
+        horas = ("\n| Data | Projeto | Horas | Valor |\n|---|---|---|---|\n"
+                 "| 01/01/2026 | horas | 8 | 100 |\n\n")
+        for antes, depois in ((primeira, horas), (horas + CABECALHO, "")):
+            caminho = self.criar(antes + depois)
+            self.assertEqual(self.nova(caminho)[0], 0)
+            self.assertEqual(self.texto_de(caminho), antes + NOVA + depois)
+            self.assertEqual([l["projeto"] for l in self.lidas(caminho)], ["cli"])
+
+    def test_nova_vai_para_a_de_data_e_a_de_vezes_segue_lida(self):
+        texto = CABECALHO.replace("Data", "Vezes") + "| 3 vezes | v | a | fila |\n\n" + CABECALHO
+        caminho = self.criar(texto)
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertEqual(self.texto_de(caminho), texto + NOVA)
+        self.assertEqual([l["projeto"] for l in self.lidas(caminho)], ["v", "cli"])
+
+
+class Trava(Base):
+    """Um processo por vez no arquivo, pela trava <arquivo>.lock."""
+
+    def setUp(self):
+        super().setUp()
+        self.caminho = self.criar()
+        self.lock = self.caminho + ".lock"
+        self.repetir = ("repetir", "botão sumiu", "--arquivo", self.caminho)
+
+    def intacto(self, *sobras):
+        self.assertEqual(self.bytes_de(self.caminho), BASE.encode("utf-8"))
+        self.assertEqual(sorted(os.listdir(self.pasta)), ["minhas lições.md"] + list(sobras))
+
+    def test_trava_recente_faz_esperar_e_desistir_sem_gravar(self):
+        self.travar(self.caminho, 20)
+        for comando in (lambda: self.nova(self.caminho), lambda: self.rodar(*self.repetir)):
+            with mock.patch.object(licoes, "ESPERA", 0.2):
+                inicio = time.monotonic()
+                codigo, saida, erro = comando()
+            self.assertGreaterEqual(time.monotonic() - inicio, 0.2)
+            self.assertEqual((codigo, saida), (1, ""))
+            self.assertIn("nada foi gravado", erro)
+            self.assertIn(self.lock[-20:], erro)
+            self.intacto("minhas lições.md.lock")
+            self.assertEqual(self.bytes_de(self.lock), b"outro")
+
+    def test_quem_esperou_le_de_novo_antes_de_gravar(self):
+        do_outro = BASE.replace("| 01/02/2026", "| 02/03/2026 | outro | x | y |\n| 01/02/2026")
+
+        def outro_termina():
+            self.criar(do_outro)
+            os.remove(self.lock)
+
+        for comando, final in (
+                (lambda: self.nova(self.caminho),
+                 do_outro.replace("| 02/03/2026", NOVA + "| 02/03/2026")),
+                (lambda: self.rodar(*self.repetir, "--data", "11/03/2026"),
+                 do_outro.replace("| 01/02/2026 |", "| 01/02/2026, 11/03/2026 |"))):
+            self.criar()
+            self.travar(self.caminho)
+            outro = threading.Timer(0.2, outro_termina)
+            outro.start()
+            self.assertEqual(comando()[0], 0)
+            outro.join()
+            self.assertEqual(self.bytes_de(self.caminho).decode("utf-8"), final)
+
+    def test_trava_velha_nao_impede(self):
+        for comando in (lambda: self.nova(self.caminho), lambda: self.rodar(*self.repetir)):
+            self.travar(self.caminho, 31)
+            self.travar(self.lock, 31)  # e quem morreu ao descartar uma trava
+            self.assertEqual(comando()[0], 0)
+        self.assertEqual(len(self.lidas(self.caminho)), 4)
+        self.assertEqual(self.lidas(self.caminho)[1]["vezes"], 2)
+        self.assertEqual(os.listdir(self.pasta), ["minhas lições.md"])
+
+    def test_descarte_nao_leva_a_trava_nova_de_outro(self):
+        idade = licoes.idade
+
+        def outro_foi_mais_rapido(trava):
+            vista = idade(trava)
+            if vista > licoes.VELHA:
+                self.travar(self.caminho)  # descartou a velha e criou a dele
+            return vista
+
+        self.travar(self.caminho, 60)
+        with mock.patch.object(licoes, "ESPERA", 0.2), \
+                mock.patch.object(licoes, "idade", outro_foi_mais_rapido):
+            self.assertEqual(self.nova(self.caminho)[0], 1)
+        self.intacto("minhas lições.md.lock")
+        self.assertEqual(self.bytes_de(self.lock), b"outro")
+
+    def test_quem_perdeu_a_trava_nao_grava_nem_solta_a_do_outro(self):
+        inserir = licoes.inserir
+
+        def suspenso(*args):
+            self.travar(self.caminho)  # passou de 30 s, e outro processo tomou a vez
+            return inserir(*args)
+
+        with mock.patch.object(licoes, "inserir", suspenso):
+            codigo, _, erro = self.nova(self.caminho)
+        self.assertEqual(codigo, 1)
+        self.assertIn("nada foi gravado", erro)
+        self.intacto("minhas lições.md.lock")
+
+    def test_erro_nao_deixa_trava(self):
+        def falha(*_):
+            self.assertTrue(os.path.exists(self.lock))
+            raise OSError("disco cheio")
+
+        for alvo in ("ler_bytes", "gravar"):
+            for comando in (lambda: self.nova(self.caminho), lambda: self.rodar(*self.repetir)):
+                with mock.patch.object(licoes, alvo, falha):
+                    self.assertEqual(comando()[0], 1)
+                self.intacto()
+        self.assertEqual(self.nova(self.caminho, "Dar uma worktree para cada frente")[0], 1)
+        self.intacto()
+        with mock.patch.object(licoes, "MARCA", None), self.assertRaises(TypeError):
+            self.nova(self.caminho)  # falhou entre criar a trava e escrever nela
+        self.intacto()
+
+    def test_leitura_no_instante_da_troca(self):
+        abrir, recusas = open, [PermissionError(13, "Acesso negado")]
+
+        def recusa_uma_vez(*args, **kwargs):
+            if recusas and args[0] == self.caminho:
+                raise recusas.pop()
+            return abrir(*args, **kwargs)
+
+        with mock.patch("builtins.open", recusa_uma_vez):
+            codigo, saida, _ = self.rodar("buscar", "publicação", "--arquivo", self.caminho)
+        self.assertEqual((codigo, recusas), (0, []))
+        self.assertIn("Conferir a publicação", saida)
+
+    def test_arquivo_aberto_por_instantes(self):
+        aberto = open(self.caminho, "rb")  # no Windows, impede a troca até fechar
+        fecha = threading.Timer(0.2, aberto.close)
+        fecha.start()
+        self.addCleanup(fecha.join)
+        self.assertEqual(self.nova(self.caminho)[0], 0)
+        self.assertEqual(len(self.lidas(self.caminho)), 4)
+
+
+class Simultaneas(Base):
+    """Várias sessões no mesmo arquivo, com processos de verdade."""
+
+    def juntos(self, comandos):
+        """Um processo por comando, todos ao mesmo tempo (-S: parte mais rápido)."""
+        def rodar(comando):
+            return subprocess.run([sys.executable, "-S", "-B", SCRIPT] + comando,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        with ThreadPoolExecutor(len(comandos)) as turma:
+            feitos = list(turma.map(rodar, comandos))
+        self.assertEqual([f.returncode for f in feitos], [0] * len(feitos),
+                         [f.stdout.decode("utf-8") for f in feitos])
+
+    def test_doze_novas_em_tres_rodadas(self):
+        projetos = ["p%02d" % i for i in range(12)]
+        for rodada in range(3):
+            caminho = os.path.join(self.pasta, "rodada%d" % rodada, "licoes.md")
+            antigas = ["loja", "api", "painel"] if rodada else []
+            if rodada:  # na primeira, nem a pasta existe
+                self.criar(BASE, caminho)
+            if rodada == 2:
+                self.travar(caminho, 60)  # sobra de um processo morto
+            self.juntos([["nova", "--mesmo-assim", "--arquivo", caminho, "--projeto", projeto,
+                          "--aconteceu", "a", "--cuidado", "c"] for projeto in projetos])
+            self.assertEqual(sorted(l["projeto"] for l in self.lidas(caminho)),
+                             sorted(antigas + projetos), "rodada %d" % rodada)
+            self.assertEqual(os.listdir(os.path.dirname(caminho)), ["licoes.md"])
+
+    def test_doze_repetir_na_mesma_licao(self):
+        caminho = self.criar()
+        dias = ["%02d/04/2026" % dia for dia in range(1, 13)]
+        self.juntos([["repetir", "botão sumiu", "--data", dia, "--arquivo", caminho]
+                     for dia in dias])
+        licao = self.lidas(caminho)[0]
+        self.assertEqual(sorted(texto for texto, _ in licao["datas"]), ["01/02/2026"] + dias)
+        self.assertEqual(licao["vezes"], 13)
 
 
 class Console(Base):

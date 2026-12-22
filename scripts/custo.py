@@ -98,7 +98,7 @@ def achar_sessao(sessao=None):
     pedido = sessao or os.environ.get("CLAUDE_CODE_SESSION_ID")
     if pedido:
         if pedido.endswith(".jsonl"):
-            completo = caminho_longo(os.path.abspath(pedido))
+            completo = caminho_longo(os.path.abspath(os.path.expanduser(pedido)))
             if os.path.isfile(completo):
                 return completo
             raise SemTranscript("Arquivo de transcript não encontrado: %s" % pedido)

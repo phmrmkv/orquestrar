@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "custo.py")
 
@@ -133,6 +134,11 @@ class CustoTest(unittest.TestCase):
         d = self.dados("--sessao", caminho)
         self.assertEqual(d["frentes"], [])
         self.assertEqual(d["parte_coordenador_pct"], 100.0)
+
+    def test_til_no_caminho_da_sessao(self):
+        gravar(os.path.join(self.tmp, "sessões", "s9.jsonl"), [resposta("m1")])
+        with mock.patch.dict(os.environ, HOME=self.tmp, USERPROFILE=self.tmp):
+            self.assertEqual(self.dados("--sessao", "~/sessões/s9.jsonl")["sessao"], "s9")
 
     def test_desde_em_hora_local(self):
         base = os.path.join(self.projeto(), "s1")
