@@ -43,11 +43,49 @@ ITENS = (
      'os caminhos que não valem a pena repetir, ou "nada".'),
 )
 
+# Títulos conhecidos: só eles abrem e fecham seção. CUIDADOS não é exigido.
+# Qualquer outra linha, em maiúsculas ou com "#", é conteúdo do campo.
+TITULOS = tuple(item[0] for item in ITENS) + ("cuidados",)
+
 # Título sozinho na linha, com parênteses e valor depois de ":" opcionais.
 TITULO = re.compile(
     r"^(?:%s)\s*(?:\([^)]*\))?\s*(?::(?P<valor>.*))?$"
-    % "|".join("(?P<i%d>%s)" % (n, item[0]) for n, item in enumerate(ITENS))
+    % "|".join("(?P<i%d>%s)" % (n, titulo) for n, titulo in enumerate(TITULOS))
 )
+
+# O que pode vir antes do título: "#", "1.", "1)", "-" e "*".
+PREFIXO = re.compile(r"^(?:(?:#+|\d{1,2}[.)]|[-*])\s*)*")
+
+# O modelo de briefing da SKILL.md (um teste garante que é igual ao de lá).
+# Linha idêntica a uma destas ficou por preencher.
+MODELO = """\
+OBJETIVO
+<uma frase: o que existe no fim e para quê>
+
+CONTEXTO
+Conferido: <fato> (<arquivo:linha ou comando>)
+Suposição, confira antes de usar: <fato>
+Decidido, não reabra: <decisão>, porque <motivo>
+
+ÁREA
+Pode editar: <arquivos>. Não toque: <arquivos>. Parte de: <branch e commit>.
+
+JÁ DESCARTADO
+<caminho tentado e por que não serve, ou "nada">
+
+CUIDADOS
+<uma lição por linha, ou "nada">
+
+CRITÉRIO DE ACEITE
+1. <item verificável> | prova: <comando, arquivo, medida ou captura>
+
+RELATÓRIO
+Detalhe em <.orquestracao/AAAA-MM-DD-tema/frente-N.md>. Devolva até <200> palavras na forma do contrato.
+
+ORÇAMENTO
+Pare e relate após <N> chamadas, após 2 tentativas sem avanço ou se o trabalho for maior que o descrito.
+"""
+LINHAS_DO_MODELO = frozenset(linha.strip() for linha in MODELO.splitlines())
 
 
 def sem_acento(texto):
@@ -57,36 +95,41 @@ def sem_acento(texto):
 
 
 def tem_conteudo(texto):
-    """Só pontuação e marcadores não contam como preenchimento."""
-    return any(c.isalnum() for c in texto)
+    """Pontuação, marcadores e linhas do modelo não contam como preenchimento."""
+    texto = texto.strip()
+    return texto not in LINHAS_DO_MODELO and any(c.isalnum() for c in texto)
 
 
 def itens_preenchidos(briefing):
-    """Índices de ITENS que têm título e algum conteúdo."""
+    """Índices de TITULOS que têm título e algum conteúdo."""
     preenchidos = set()
     atual = None  # índice da seção aberta
-    nivel_atual = 0  # quantos "#" tinha o título dela
+    em_lista = False  # o título dela tinha "-", "*" ou número?
 
     for linha in briefing.splitlines():
         texto = linha.strip()
-        nivel = len(texto) - len(texto.lstrip("#"))
-        limpo = texto.lstrip("#").replace("**", "").strip()
+        sem_negrito = texto.replace("**", "").strip()
+        prefixo = PREFIXO.match(sem_negrito).group()
+        limpo = sem_negrito[len(prefixo):]
         achado = TITULO.match(sem_acento(limpo))
 
         if achado:
-            atual = next(n for n in range(len(ITENS)) if achado.group("i%d" % n))
-            nivel_atual = nivel
-            if tem_conteudo(achado.group("valor") or ""):
+            marcador = prefixo.strip().strip("#").strip() != ""
+            valor = limpo.partition(":")[2] if achado.group("valor") else ""
+            # Item de lista como "- Área: vendas" dentro de um campo pode ser
+            # conteúdo dele: na dúvida, conta para os dois.
+            if (atual is not None and marcador and not em_lista
+                    and not limpo.isupper() and tem_conteudo(valor)):
                 preenchidos.add(atual)
-        elif atual is not None:
-            # Outro título encerra a seção: "#" do mesmo nível ou acima,
-            # ou uma linha toda em maiúsculas terminada em ":".
-            outro_markdown = nivel and (not nivel_atual or nivel <= nivel_atual)
-            outro_maiusculo = limpo.endswith(":") and limpo.isupper()
-            if outro_markdown or outro_maiusculo:
-                atual = None
-            elif tem_conteudo(limpo):
+            atual = next(
+                n for n in range(len(TITULOS)) if achado.group("i%d" % n)
+            )
+            em_lista = marcador
+            if tem_conteudo(valor):
                 preenchidos.add(atual)
+        elif (atual is not None and texto not in LINHAS_DO_MODELO
+                and tem_conteudo(limpo)):
+            preenchidos.add(atual)
 
     return preenchidos
 
@@ -141,8 +184,15 @@ def main():
         lista = faltas(entrada)
         if not lista:
             return
-        motivo = "Briefing incompleto, a frente não foi disparada. Falta:\n%s\n%s" % (
+        titulos = tuple(item[1] + ":" for item in ITENS)
+        formato = (
+            "Cada título começa a própria linha, seguido do conteúdo, "
+            'por exemplo "ÁREA: src/soma.py".\n'
+            if any(falta.startswith(titulos) for falta in lista) else ""
+        )
+        motivo = "Briefing incompleto, a frente não foi disparada. Falta:\n%s\n%s%s" % (
             "\n".join("- " + falta for falta in lista),
+            formato,
             "Reenvie o disparo completo, com o briefing inteiro "
             "e não só o trecho que faltava.",
         )
@@ -152,7 +202,7 @@ def main():
                 "permissionDecision": "deny",
                 "permissionDecisionReason": motivo,
             }
-        }, ensure_ascii=False))
+        }))  # só ASCII: o PowerShell não tem como trocar os acentos
     except Exception:
         # Falha aberta: um defeito no gancho nunca pode travar o trabalho.
         pass
