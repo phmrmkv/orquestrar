@@ -36,7 +36,7 @@ const ACHADOS = {
           titulo: { type: 'string', description: 'O defeito, em uma frase' },
           arquivo: { type: 'string', description: 'Caminho a partir da raiz, ou URL' },
           linha: { type: 'integer', description: '0 quando não se aplica' },
-          caso: { type: 'string', description: 'Entrada ou situação concreta, o que acontece e o que deveria acontecer' },
+          caso: { type: 'string', description: 'Entrada ou situação concreta, o que acontece e o que deveria acontecer, em até 50 palavras' },
           gravidade: { enum: ['alta', 'média', 'baixa'] },
         },
       },
@@ -57,7 +57,7 @@ const VEREDITOS = {
         properties: {
           numero: { type: 'integer' },
           resultado: { enum: ['confirmado', 'derrubado', 'não conferido'] },
-          prova: { type: 'string', description: 'Comando e saída, ou arquivo e linha, em até 40 palavras' },
+          prova: { type: 'string', description: 'Comando e saída, ou arquivo e linha, em até 30 palavras' },
         },
       },
     },
@@ -96,14 +96,16 @@ const resultado = await pipeline(
     if (!r) return null
     if (r.deixeiDeFora > 0) log(`${d.nome}: ${r.deixeiDeFora} achados ficaram fora do limite de ${maximo}`)
     if (!r.achados.length) return { ...r, linhas: [] }
-    const resposta = await derrubar(r.achados, d).catch(() => null)
+    let falha = 'sem resposta'
+    const resposta = await derrubar(r.achados, d).catch(erro => { falha = erro.message; return null })
+    if (!resposta) log(`derrubar: ${d.nome} falhou: ${falha}`)
     const porNumero = new Map((resposta?.vereditos || []).map(v => [v.numero, v]))
     return {
       ...r,
       linhas: r.achados.map((a, i) => ({
         ...a, dimensao: d.nome,
         resultado: porNumero.get(i + 1)?.resultado || 'não conferido',
-        prova: porNumero.get(i + 1)?.prova || 'o conferente não devolveu veredito',
+        prova: porNumero.get(i + 1)?.prova || 'o conferente não devolveu veredito' + (resposta ? '' : `: ${falha}`),
       })),
     }
   },
@@ -116,7 +118,7 @@ const nomes = filtro => dimensoes.filter((_, i) => filtro(resultado[i])).map(d =
 return {
   confirmados: linhas.filter(l => l.resultado === 'confirmado'),
   naoConferidos: linhas.filter(l => l.resultado === 'não conferido'),
-  derrubados: linhas.filter(l => l.resultado === 'derrubado').map(l => ({ titulo: l.titulo, prova: l.prova })),
+  derrubados: linhas.filter(l => l.resultado === 'derrubado').map(({ titulo, arquivo, linha, dimensao, prova }) => ({ titulo, arquivo, linha, dimensao, prova })),
   dimensoesSemResposta: nomes(r => !r),
   foraDoLimite: resultado.reduce((soma, r) => soma + (r?.deixeiDeFora || 0), 0),
   naoOlhado: dimensoes.flatMap((d, i) =>
