@@ -1,0 +1,15 @@
+{
+  "name": "orquestrar",
+  "displayName": "Orquestrar",
+  "version": "2.0.0",
+  "description": "Coordena subagentes do Claude Code: divide o trabalho, escreve o briefing, confere cada entrega com prova e junta o resultado.",
+  "author": {
+    "name": "phmrmkv",
+    "url": "https://github.com/phmrmkv"
+  },
+  "homepage": "https://github.com/phmrmkv/orquestrar",
+  "repository": "https://github.com/phmrmkv/orquestrar",
+  "license": "MIT",
+  "keywords": ["orquestracao", "subagentes", "delegacao", "multiagente", "portugues"],
+  "skills": ["./"]
+}

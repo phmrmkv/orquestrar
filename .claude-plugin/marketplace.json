@@ -1,0 +1,15 @@
+{
+  "name": "orquestrar",
+  "description": "Skill orquestrar: coordenação de subagentes com briefing completo e prova conferida.",
+  "owner": {
+    "name": "phmrmkv",
+    "url": "https://github.com/phmrmkv"
+  },
+  "plugins": [
+    {
+      "name": "orquestrar",
+      "source": "./",
+      "description": "Coordena subagentes do Claude Code: divide o trabalho, escreve o briefing, confere cada entrega com prova e junta o resultado."
+    }
+  ]
+}

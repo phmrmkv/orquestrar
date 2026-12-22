@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""Acha as lições certas para um trabalho sem ler o arquivo inteiro.
+
+Uso:
+  python licoes.py buscar "<palavras do trabalho>" [--n 8] [--completa] [--json]
+  python licoes.py nova --projeto X --aconteceu Y --cuidado Z [--data dd/mm/aaaa]
+  python licoes.py repetir "<trecho>" [--data dd/mm/aaaa]
+  python licoes.py promover [--minimo 3]
+
+Arquivos: --arquivo (repetível); senão ORQUESTRAR_LICOES; senão
+~/.claude/orquestrar/licoes.md. As lições gerais da skill entram sempre,
+salvo --sem-gerais, e nunca são alteradas.
+Saída: 0 certo, 1 falha, 2 uso errado.
+"""
+import argparse
+import datetime
+import difflib
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import unicodedata
+from collections import Counter
+
+GERAIS = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "references", "licoes-gerais.md"))
+VARIAVEL = "ORQUESTRAR_LICOES"
+CABECALHO = ("| Data | Projeto | O que aconteceu | Cuidado no briefing |",
+             "| --- | --- | --- | --- |")
+CORTE = 400
+SIMILARIDADE = 0.85
+CARACTERES_POR_TOKEN = 3.3
+PESOS = (("cuidado", 3.0), ("projeto", 2.0), ("aconteceu", 1.0))
+VAZIAS = frozenset(
+    "a ao aos as com como da das de do dos e ela ele em entre essa esse esta este "
+    "eu foi ja mais mas na nas no nos o os ou para pela pelo por pra que se sem ser "
+    "seu sua um uma".split())
+DATA = re.compile(r"(?<!\d)(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})(?!\d)")
+
+
+class Falha(Exception):
+    """Erro esperado: mensagem para a pessoa e código de saída."""
+
+    def __init__(self, mensagem, codigo=1):
+        super().__init__(mensagem)
+        self.codigo = codigo
+
+
+# Texto
+
+def normalizar(texto):
+    """Minúsculas, sem acento e sem <br>."""
+    decomposto = unicodedata.normalize("NFKD", texto.replace("<br>", " ").lower())
+    return "".join(c for c in decomposto if not unicodedata.combining(c))
+
+
+def singular(palavra):
+    """Redução simples de plural (palavra já sem acento)."""
+    if len(palavra) <= 3:
+        return palavra
+    for fim, troca in (("oes", "ao"), ("aes", "ao"), ("ais", "al"), ("eis", "el"),
+                       ("ois", "ol"), ("uis", "ul"), ("ns", "m"), ("s", "")):
+        if palavra.endswith(fim):
+            palavra = palavra[:-len(fim)] + troca
+            break
+    # "árvore/árvores" e "mês/meses" precisam terminar iguais.
+    if len(palavra) > 3 and palavra.endswith(("re", "ze", "se")):
+        palavra = palavra[:-1]
+    return palavra
+
+
+def termos(texto):
+    return [singular(p) for p in re.findall(r"[a-z0-9]+", normalizar(texto))
+            if p not in VAZIAS]
+
+
+def cortar(linha, limite=CORTE):
+    return linha if len(linha) <= limite else linha[:limite - 3].rstrip() + "..."
+
+
+def tokens(caracteres):
+    return int(round(caracteres / CARACTERES_POR_TOKEN))
+
+
+# Tabela Markdown
+
+def celulas(linha):
+    """Posições (início, fim) das células de uma linha que começa com "|"."""
+    barras, escapes = [], 0
+    for i, c in enumerate(linha):
+        if c == "|" and escapes % 2 == 0:
+            barras.append(i)
+        escapes = escapes + 1 if c == "\\" else 0
+    if not linha.startswith("|"):
+        return []
+    partes = [(a + 1, b) for a, b in zip(barras, barras[1:] + [len(linha)])]
+    if partes and not linha[partes[-1][0]:partes[-1][1]].strip():
+        if partes[-1][1] == len(linha):
+            partes.pop()
+    return partes
+
+
+def desescapar(texto):
+    return re.sub(r"(\\+)\|",
+                  lambda m: "\\" * ((len(m.group(1)) - 1) // 2) + "|", texto)
+
+
+def escapar(texto):
+    """Prepara um valor para caber numa célula: sem quebra de linha nem barra solta."""
+    texto = re.sub(r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]", "<br>", texto.strip())
+    return re.sub(r"(\\*)\|", lambda m: m.group(1) * 2 + "\\|", texto)
+
+
+def valores(linha):
+    return [desescapar(linha[a:b].strip()) for a, b in celulas(linha)]
+
+
+def e_separador(linha):
+    partes = valores(linha.rstrip())
+    return bool(partes) and all(re.match(r"^:?-+:?$", p) for p in partes)
+
+
+def datas_de(celula):
+    achadas = []
+    for texto in DATA.findall(celula):
+        formato = "%d/%m/%Y" if "/" in texto else "%Y-%m-%d"
+        try:
+            dia = datetime.datetime.strptime(texto, formato).date()
+        except ValueError:
+            dia = datetime.date.min
+        achadas.append((texto, dia))
+    return achadas
+
+
+def extrair(texto, arquivo):
+    """Todas as lições de um texto Markdown."""
+    linhas = texto.split("\n")
+    licoes = []
+    for i, linha in enumerate(linhas):
+        linha = linha.rstrip("\r")
+        partes = valores(linha)
+        if len(partes) < 4 or e_separador(linha):
+            continue
+        if i + 1 < len(linhas) and e_separador(linhas[i + 1]):
+            continue
+        if normalizar(partes[0]) == "data":
+            continue
+        licoes.append({
+            "data": partes[0], "projeto": partes[1],
+            "aconteceu": " | ".join(partes[2:-1]), "cuidado": partes[-1],
+            "datas": datas_de(partes[0]), "arquivo": arquivo, "linha": i,
+        })
+    return licoes
+
+
+def rotulo(licao):
+    datas = licao["datas"]
+    if not datas:
+        data = cortar(licao["data"], 30)
+    else:
+        data = max(datas, key=lambda d: d[1])[0]
+        if len(datas) > 1:
+            data += " (%dx)" % len(datas)
+    return "[%s · %s]" % (data, licao["projeto"])
+
+
+def resumo(licao):
+    return cortar("%s %s" % (rotulo(licao), licao["cuidado"].replace("<br>", " ")))
+
+
+def recente(licao):
+    return max((d for _, d in licao["datas"]), default=datetime.date.min).toordinal()
+
+
+# Arquivos
+
+def padrao():
+    return os.path.join(os.path.expanduser("~"), ".claude", "orquestrar", "licoes.md")
+
+
+def do_ambiente():
+    return [p for p in os.environ.get(VARIAVEL, "").split(os.pathsep) if p.strip()]
+
+
+def e_da_skill(caminho):
+    if os.path.exists(caminho) and os.path.exists(GERAIS):
+        if os.path.samefile(caminho, GERAIS):
+            return True
+    return (os.path.normcase(os.path.realpath(caminho))
+            == os.path.normcase(os.path.realpath(GERAIS)))
+
+
+def arquivos_do_usuario(passados):
+    """Arquivos de lições da pessoa que existem, na ordem de preferência."""
+    if passados:
+        for caminho in passados:
+            if not os.path.isfile(caminho):
+                raise Falha("Arquivo não encontrado: %s" % caminho)
+        return list(passados)
+    ambiente = do_ambiente()
+    if ambiente:
+        for caminho in ambiente:
+            if not os.path.isfile(caminho):
+                print("Aviso: arquivo de %s não encontrado: %s" % (VARIAVEL, caminho),
+                      file=sys.stderr)
+        return [p for p in ambiente if os.path.isfile(p)]
+    return [padrao()] if os.path.isfile(padrao()) else []
+
+
+def ler(caminhos):
+    """Lê os arquivos (sem repetir) e devolve (lições, total de caracteres)."""
+    licoes, caracteres, vistos = [], 0, set()
+    for caminho in caminhos:
+        chave = os.path.normcase(os.path.realpath(caminho))
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        with open(caminho, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
+            texto = f.read()
+        caracteres += len(texto)
+        licoes.extend(extrair(texto, caminho))
+    return licoes, caracteres
+
+
+def tudo(args):
+    caminhos = arquivos_do_usuario(args.arquivo)
+    if not args.sem_gerais and os.path.isfile(GERAIS):
+        caminhos.append(GERAIS)
+    return ler(caminhos)
+
+
+def ler_bytes(caminho):
+    """Conteúdo para regravar: recusa o que não for UTF-8, para não misturar."""
+    with open(caminho, "rb") as f:
+        dados = f.read()
+    try:
+        dados.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Falha("O arquivo não está em UTF-8, nada foi gravado: %s" % caminho)
+    return dados
+
+
+def gravar(caminho, dados):
+    """Grava de forma atômica: arquivo temporário na mesma pasta e troca."""
+    if e_da_skill(caminho):
+        raise Falha("Este arquivo vem com a skill e não pode ser alterado. "
+                    "Use um arquivo seu em --arquivo.")
+    destino = os.path.realpath(caminho)
+    pasta = os.path.dirname(destino)
+    os.makedirs(pasta, exist_ok=True)
+    descritor, temporario = tempfile.mkstemp(dir=pasta, prefix=".licoes-", suffix=".tmp")
+    try:
+        with os.fdopen(descritor, "wb") as f:
+            f.write(dados)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(destino):
+            shutil.copymode(destino, temporario)
+        for tentativa in range(5):
+            try:
+                os.replace(temporario, destino)
+                break
+            except PermissionError:  # antivírus ou sincronizador com o arquivo aberto
+                if tentativa == 4:
+                    raise
+                time.sleep(0.2)
+    finally:
+        if os.path.exists(temporario):
+            os.remove(temporario)
+
+
+def inserir(dados, nova):
+    """Põe a linha no topo da primeira tabela de lições, sem mexer no resto."""
+    fim_de_linha = b"\r\n" if b"\r\n" in dados else b"\n"
+    linhas = dados.splitlines(True)
+    posicao, anterior, em_bloco = 0, "", False
+    for bruta in linhas:
+        posicao += len(bruta)
+        texto = bruta.decode("utf-8").lstrip("\ufeff").rstrip("\r\n")
+        if texto.lstrip().startswith(("```", "~~~")):
+            em_bloco = not em_bloco
+        if (not em_bloco and e_separador(texto) and len(celulas(texto)) >= 4
+                and len(celulas(anterior)) >= 4):
+            if bruta.endswith((b"\n", b"\r")):
+                return dados[:posicao] + nova + fim_de_linha + dados[posicao:]
+            return dados + fim_de_linha + nova
+        anterior = texto
+    # Sem tabela: abre uma no fim do arquivo.
+    if dados and not dados.endswith((b"\n", b"\r")):
+        dados += fim_de_linha
+    if dados:
+        dados += fim_de_linha
+    bloco = [c.encode("utf-8") for c in CABECALHO] + [nova]
+    return dados + fim_de_linha.join(bloco) + fim_de_linha
+
+
+# Comandos
+
+def ordenar(licoes, consulta):
+    """BM25 com peso por campo; devolve [(pontos, lição)] só do que casou."""
+    buscados = set(termos(consulta))
+    documentos = []
+    for licao in licoes:
+        frequencia = Counter()
+        for campo, peso in PESOS:
+            for termo in termos(licao[campo]):
+                frequencia[termo] += peso
+        documentos.append((licao, frequencia, sum(frequencia.values())))
+    total = len(documentos)
+    media = sum(d[2] for d in documentos) / total if total else 0
+    em_quantos = {t: sum(1 for d in documentos if t in d[1]) for t in buscados}
+    achados = []
+    for licao, frequencia, tamanho in documentos:
+        pontos = 0.0
+        for termo in buscados:
+            f = frequencia.get(termo, 0)
+            if f:
+                raridade = math.log(
+                    1 + (total - em_quantos[termo] + 0.5) / (em_quantos[termo] + 0.5))
+                pontos += raridade * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * tamanho / media))
+        if pontos:
+            achados.append((round(pontos, 9), licao))
+    achados.sort(key=lambda a: (-a[0], -recente(a[1])))
+    return achados
+
+
+def buscar(args):
+    if args.n < 1:
+        raise Falha("--n precisa ser 1 ou mais.", 2)
+    consulta = " ".join(args.palavras)
+    licoes, caracteres = tudo(args)
+    achados = ordenar(licoes, consulta)[:args.n]
+    if args.json:
+        itens = [dict({c: l[c] for c in ("data", "projeto", "aconteceu", "cuidado")},
+                      vezes=len(l["datas"]), arquivo=os.path.basename(l["arquivo"]),
+                      pontos=round(p, 3))
+                 for p, l in achados]
+        saida = json.dumps(itens, ensure_ascii=False)
+        print(json.dumps({"mostradas": len(itens), "total": len(licoes),
+                          "tokens_saida": tokens(len(saida)),
+                          "tokens_arquivo": tokens(caracteres),
+                          "licoes": itens}, ensure_ascii=False, indent=2))
+        return 0
+    if not achados:
+        print("Nenhuma lição encontrada para: %s (%d lições consultadas)."
+              % (consulta, len(licoes)))
+        return 0
+    linhas = []
+    for _, licao in achados:
+        if args.completa:
+            linhas.append("[%s · %s] %s\n    O que aconteceu: %s" % (
+                licao["data"], licao["projeto"], licao["cuidado"].replace("<br>", " "),
+                licao["aconteceu"].replace("<br>", " ")))
+        else:
+            linhas.append(resumo(licao))
+    saida = "\n".join(linhas)
+    print(saida)
+    print("%d de %d lições · saída ~%d tokens, arquivo inteiro ~%d tokens"
+          % (len(achados), len(licoes), tokens(len(saida)), tokens(caracteres)))
+    return 0
+
+
+def data_valida(texto):
+    if texto is None:
+        return datetime.date.today().strftime("%d/%m/%Y")
+    try:
+        return datetime.datetime.strptime(texto, "%d/%m/%Y").strftime("%d/%m/%Y")
+    except ValueError:
+        raise Falha("Data inválida: %s (use dd/mm/aaaa)." % texto, 2)
+
+
+def parecida(cuidado, licoes):
+    """A lição com cuidado mais parecido, se passar do limite."""
+    def limpar(texto):
+        return " ".join(re.findall(r"[a-z0-9]+", normalizar(texto)))
+
+    comparador = difflib.SequenceMatcher(autojunk=False)
+    comparador.set_seq2(limpar(cuidado))
+    melhor, maior = None, 0.0
+    for licao in licoes:
+        comparador.set_seq1(limpar(licao["cuidado"]))
+        # As duas primeiras são tetos baratos da terceira.
+        if (comparador.real_quick_ratio() >= SIMILARIDADE
+                and comparador.quick_ratio() >= SIMILARIDADE):
+            nota = comparador.ratio()
+            if nota >= SIMILARIDADE and nota > maior:
+                melhor, maior = licao, nota
+    return melhor
+
+
+def trecho_de(texto):
+    """Pedaço do cuidado que dá para colar entre aspas em qualquer terminal."""
+    pedacos = re.split(r'["`$\\|%!<>]+', texto)
+    return max(pedacos, key=len).strip()[:60].strip()
+
+
+def nova(args):
+    campos = [args.projeto, args.aconteceu, args.cuidado]
+    if not all(c.strip() for c in campos):
+        raise Falha("--projeto, --aconteceu e --cuidado não podem ficar vazios.", 2)
+    if args.arquivo and len(args.arquivo) > 1:
+        raise Falha("Em nova, passe só um --arquivo.", 2)
+    dia = data_valida(args.data)
+    ambiente = do_ambiente()
+    destino = (args.arquivo or ambiente or [padrao()])[0]
+    if e_da_skill(destino):
+        raise Falha("Este arquivo vem com a skill e não pode ser alterado. "
+                    "Use um arquivo seu em --arquivo.")
+    existe = os.path.exists(destino)
+    consultar = [destino] if existe else []
+    if not args.arquivo:
+        consultar += [p for p in ambiente if os.path.isfile(p)]
+    existentes = ler([p for p in consultar if not e_da_skill(p)])[0]
+    igual = parecida(args.cuidado, existentes)
+    if igual:
+        print("Já existe uma lição muito parecida, nada foi gravado:")
+        print(resumo(igual))
+        opcao = ' --arquivo "%s"' % igual["arquivo"] if args.arquivo else ""
+        print('Para contar a repetição: python licoes.py repetir "%s"%s'
+              % (trecho_de(igual["cuidado"]), opcao))
+        return 1
+    linha = "| %s |" % " | ".join([dia] + [escapar(c) for c in campos])
+    if existe:
+        dados = ler_bytes(destino)
+    else:
+        dados = "\n".join(("# Lições de orquestração", "") + CABECALHO + ("",))
+        dados = dados.encode("utf-8")
+    gravar(destino, inserir(dados, linha.encode("utf-8")))
+    print("Lição gravada em %s" % destino)
+    return 0
+
+
+def repetir(args):
+    alvo = " ".join(normalizar(args.trecho).split())
+    if not alvo:
+        raise Falha("Passe um trecho da lição.", 2)
+    dia = data_valida(args.data)
+
+    def contem(licao):
+        inteiro = " | ".join(licao[c] for c in ("data", "projeto", "aconteceu", "cuidado"))
+        return alvo in " ".join(normalizar(inteiro).split())
+
+    proprios = [p for p in arquivos_do_usuario(args.arquivo) if not e_da_skill(p)]
+    achadas = [l for l in ler(proprios)[0] if contem(l)]
+    if not achadas:
+        gerais = []
+        if not args.sem_gerais and os.path.isfile(GERAIS):
+            gerais = [l for l in ler([GERAIS])[0] if contem(l)]
+        if gerais:
+            raise Falha("O trecho só está nas lições que vêm com a skill, que não são "
+                        "alteradas. Registre no seu arquivo com o comando nova:\n"
+                        + "\n".join(resumo(l) for l in gerais))
+        raise Falha("Nenhuma lição contém o trecho, nada foi gravado.")
+    if len(achadas) > 1:
+        raise Falha("%d lições contêm o trecho, nada foi gravado. Use um trecho maior:\n%s"
+                    % (len(achadas), "\n".join(resumo(l) for l in achadas)))
+    licao = achadas[0]
+    linhas = ler_bytes(licao["arquivo"]).split(b"\n")
+    bruta = linhas[licao["linha"]].decode("utf-8")
+    bom = "\ufeff" if bruta.startswith("\ufeff") else ""
+    bruta = bruta[len(bom):]
+    inicio, fim = celulas(bruta.rstrip("\r"))[0]
+    celula = bruta[inicio:fim]
+    if celula.strip():
+        corte = inicio + len(celula.rstrip())
+        bruta = bruta[:corte] + ", " + dia + bruta[corte:]
+    else:
+        bruta = bruta[:inicio] + " " + dia + " " + bruta[fim:]
+    linhas[licao["linha"]] = (bom + bruta).encode("utf-8")
+    gravar(licao["arquivo"], b"\n".join(linhas))
+    licao["datas"] = licao["datas"] + datas_de(dia)
+    print("Data %s acrescentada (agora %d):" % (dia, len(licao["datas"])))
+    print(resumo(licao))
+    return 0
+
+
+def promover(args):
+    if args.minimo < 1:
+        raise Falha("--minimo precisa ser 1 ou mais.", 2)
+    licoes = [l for l in tudo(args)[0] if len(l["datas"]) >= args.minimo]
+    licoes.sort(key=lambda l: (-len(l["datas"]), -recente(l)))
+    if not licoes:
+        print("Nenhuma lição com %d datas ou mais." % args.minimo)
+        return 0
+    for licao in licoes:
+        print(resumo(licao))
+    print("%d candidatas a virar regra fixa (%d datas ou mais)."
+          % (len(licoes), args.minimo))
+    return 0
+
+
+# Linha de comando
+
+class Analisador(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        kwargs["add_help"] = False
+        super().__init__(*args, **kwargs)
+        self._positionals.title = "argumentos"
+        self._optionals.title = "opções"
+        self.add_argument("-h", "--help", action="help", help="mostra esta ajuda")
+
+    def error(self, message):
+        for ingles, portugues in (
+                ("the following arguments are required", "faltam os argumentos"),
+                ("unrecognized arguments", "argumentos desconhecidos"),
+                ("expected one argument", "espera um valor"),
+                ("invalid int value", "número inválido"),
+                ("invalid choice", "opção inválida"),
+                ("choose from", "escolha entre"),
+                ("argument ", "argumento ")):
+            message = message.replace(ingles, portugues)
+        self.print_usage(sys.stderr)
+        self.exit(2, "Uso errado: %s\n" % message)
+
+
+def montar():
+    comum = argparse.ArgumentParser(add_help=False)
+    comum.add_argument("--arquivo", action="append", metavar="C",
+                       help="arquivo de lições (repetível)")
+    comum.add_argument("--sem-gerais", action="store_true",
+                       help="ignora as lições que vêm com a skill")
+    principal = Analisador(prog="licoes.py", description="Lições de orquestração.")
+    comandos = principal.add_subparsers(dest="comando", metavar="comando",
+                                        parser_class=Analisador)
+
+    def comando(nome, funcao, ajuda):
+        sub = comandos.add_parser(nome, help=ajuda, description=ajuda, parents=[comum])
+        sub.set_defaults(funcao=funcao)
+        return sub
+
+    p = comando("buscar", buscar, "acha as lições de um trabalho")
+    p.add_argument("palavras", nargs="+", help="palavras do trabalho")
+    p.add_argument("--n", type=int, default=8, help="quantas mostrar (padrão 8)")
+    p.add_argument("--completa", action="store_true", help="sem corte e com o acontecido")
+    p.add_argument("--json", action="store_true", help="saída em JSON")
+
+    p = comando("nova", nova, "registra uma lição")
+    p.add_argument("--projeto", required=True)
+    p.add_argument("--aconteceu", required=True)
+    p.add_argument("--cuidado", required=True)
+    p.add_argument("--data", help="dd/mm/aaaa (padrão: hoje)")
+
+    p = comando("repetir", repetir, "conta mais uma ocorrência de uma lição")
+    p.add_argument("trecho", help="trecho que só essa lição tem")
+    p.add_argument("--data", help="dd/mm/aaaa (padrão: hoje)")
+
+    p = comando("promover", promover, "lista candidatas a regra fixa")
+    p.add_argument("--minimo", type=int, default=3, help="datas (padrão 3)")
+    return principal
+
+
+def main(argv=None):
+    for fluxo in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(fluxo, "reconfigure"):
+            fluxo.reconfigure(encoding="utf-8", errors="replace")
+    principal = montar()
+    args = principal.parse_args(argv)
+    if not args.comando:
+        principal.print_help(sys.stderr)
+        return 2
+    try:
+        return args.funcao(args)
+    except Falha as erro:
+        print(erro, file=sys.stderr)
+        return erro.codigo
+    except OSError as erro:
+        print("Falha ao acessar o arquivo: %s" % erro, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

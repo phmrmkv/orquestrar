@@ -1,0 +1,4 @@
+.orquestracao/
+__pycache__/
+*.pyc
+evals/results/

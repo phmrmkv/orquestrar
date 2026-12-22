@@ -1,0 +1,174 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "custo.py")
+
+
+def quando(minuto):
+    return "2030-01-15T12:%02d:00.000Z" % minuto
+
+
+def resposta(mid, minuto=0, modelo="claude-opus-x", entrada=10, e5m=0, e1h=0,
+             leitura=0, saida=1, detalhe=True):
+    uso = {"input_tokens": entrada, "cache_creation_input_tokens": e5m + e1h,
+           "cache_read_input_tokens": leitura, "output_tokens": saida}
+    if detalhe:
+        uso["cache_creation"] = {"ephemeral_5m_input_tokens": e5m,
+                                 "ephemeral_1h_input_tokens": e1h}
+    return {"type": "assistant", "timestamp": quando(minuto),
+            "message": {"id": mid, "model": modelo, "usage": uso}}
+
+
+def gravar(caminho, linhas):
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    with open(caminho, "w", encoding="utf-8") as arquivo:
+        for linha in linhas:
+            arquivo.write((linha if isinstance(linha, str) else json.dumps(linha)) + "\n")
+
+
+class CustoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="custo teste ação ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.config = os.path.join(self.tmp, "config")
+        self.cwd = os.path.join(self.tmp, "meu projeto é")
+        os.makedirs(self.cwd)
+
+    def projeto(self, pasta="proj"):
+        return os.path.join(self.config, "projects", pasta)
+
+    def rodar(self, *args, sessao_env=None):
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=self.config, PYTHONIOENCODING="cp1252")
+        env.pop("CLAUDE_CODE_SESSION_ID", None)
+        if sessao_env:
+            env["CLAUDE_CODE_SESSION_ID"] = sessao_env
+        return subprocess.run([sys.executable, SCRIPT] + list(args), cwd=self.cwd, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+
+    def dados(self, *args, **kw):
+        r = self.rodar("--json", *args, **kw)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_usage_repetido_conta_uma_vez_com_o_maior_valor(self):
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [
+            resposta("m1", saida=3, entrada=10),
+            resposta("m1", saida=50, entrada=10),
+            resposta("m1", saida=7, entrada=2),
+        ])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["respostas"], 1)
+        self.assertEqual(d["total"]["entrada"], 10)
+        self.assertEqual(d["total"]["saida"], 50)
+
+    def test_peso_de_cada_tipo_e_sem_detalhe_de_cache(self):
+        sem_detalhe = resposta("m2", entrada=0, saida=0, e5m=400, detalhe=False)
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [
+            resposta("m1", entrada=100, e5m=400, e1h=100, leitura=1000, saida=10),
+            sem_detalhe,
+        ])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["escrita_cache"], 900)
+        self.assertEqual(d["total"]["peso"], 100 + 500 + 200 + 100 + 50 + 500)
+
+    def test_frentes_diretas_e_de_workflow_com_nomes(self):
+        base = os.path.join(self.projeto(), "s1")
+        gravar(base + ".jsonl", [
+            resposta("c1", saida=1),
+            {"type": "user", "toolUseResult": {"agentId": "antigo", "description": "frente antiga"}},
+        ])
+        sub = os.path.join(base, "subagents")
+        wf = os.path.join(sub, "workflows", "wf_1")
+        gravar(os.path.join(sub, "agent-aaa.jsonl"),
+               [resposta("a1", 1, "claude-sonnet-x", saida=100), resposta("a2", 3, "claude-sonnet-x"),
+                resposta("c1", 1)])  # copiada do coordenador: não soma de novo
+        gravar(os.path.join(sub, "agent-aaa.meta.json"), [{"description": "revisão é ação"}])
+        gravar(os.path.join(wf, "agent-bbb.jsonl"), [resposta("b1", saida=10)])
+        gravar(os.path.join(wf, "journal.jsonl"),
+               [{"type": "started", "agentId": "bbb", "label": "rótulo do workflow"}])
+        gravar(os.path.join(wf, "agent-antigo.jsonl"), [resposta("v1", saida=5)])
+        gravar(os.path.join(wf, "agent-semnome.jsonl"), [resposta("s1", saida=0)])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual([f["frente"] for f in d["frentes"]],
+                         ["revisão é ação", "rótulo do workflow", "frente antiga", "semnome"])
+        self.assertEqual(d["frentes"][0]["respostas"], 2)
+        self.assertEqual(d["frentes"][0]["duracao_s"], 120)
+        self.assertEqual(d["frentes"][0]["modelo"], "sonnet-x")
+        self.assertEqual(d["total"]["respostas"], 6)
+        soma = sum(f["peso"] for f in d["frentes"]) + d["coordenador"]["peso"]
+        self.assertAlmostEqual(d["total"]["peso"], soma)
+        self.assertEqual(d["parte_coordenador_pct"],
+                         round(100.0 * d["coordenador"]["peso"] / soma, 1))
+        texto = self.rodar("--sessao", "s1")
+        self.assertEqual(texto.returncode, 0, texto.stderr)
+        self.assertIn("revisão é ação", texto.stdout)
+        linhas = texto.stdout.splitlines()
+        ultima = [i for i, l in enumerate(linhas) if l.startswith("coordenador ")][0]
+        self.assertTrue(linhas[ultima + 2].startswith("total"))
+        self.assertIn("não é preço em dinheiro", texto.stdout)
+
+    def test_linha_quebrada_e_ignorada(self):
+        gravar(os.path.join(self.projeto(), "s1.jsonl"),
+               [resposta("m1"), '{"type":"assistant","message":{', "[1, 2]", resposta("m2")])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["respostas"], 2)
+        self.assertEqual(d["linhas_quebradas"], 1)
+
+    def test_sessao_sem_frentes_por_caminho(self):
+        caminho = os.path.join(self.tmp, "pasta com espaço", "s9.jsonl")
+        gravar(caminho, [resposta("m1")])
+        d = self.dados("--sessao", caminho)
+        self.assertEqual(d["frentes"], [])
+        self.assertEqual(d["parte_coordenador_pct"], 100.0)
+
+    def test_desde_em_hora_local(self):
+        base = os.path.join(self.projeto(), "s1")
+        gravar(base + ".jsonl", [resposta("m1", 0), resposta("m2", 30)])
+        gravar(os.path.join(base, "subagents", "agent-velho.jsonl"), [resposta("a1", 5)])
+        corte = datetime(2030, 1, 15, 12, 10, tzinfo=timezone.utc).astimezone()
+        d = self.dados("--sessao", "s1", "--desde", corte.strftime("%Y-%m-%dT%H:%M"))
+        self.assertEqual(d["total"]["respostas"], 1)
+        self.assertEqual(d["frentes"], [])
+        self.assertEqual(self.rodar("--sessao", "s1", "--desde", "ontem").returncode, 2)
+
+    def test_claude_config_dir_variavel_e_pasta_atual(self):
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        self.addCleanup(sys.path.remove, os.path.dirname(SCRIPT))
+        import custo
+        pasta = self.projeto(custo.nome_do_projeto(os.path.realpath(self.cwd)))
+        velho, novo = os.path.join(pasta, "velho.jsonl"), os.path.join(pasta, "novo.jsonl")
+        gravar(velho, [resposta("m1")])
+        gravar(novo, [resposta("m2")])
+        os.utime(velho, (1000, 1000))
+        self.assertEqual(self.dados()["sessao"], "novo")
+        self.assertEqual(self.dados(sessao_env="velho")["sessao"], "velho")
+
+    def test_caminho_maior_que_260_caracteres(self):
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        self.addCleanup(sys.path.remove, os.path.dirname(SCRIPT))
+        import custo
+        base = os.path.join(self.projeto("p" * 150), "s1")
+        agente = os.path.join(base, "subagents", "workflows", "wf_" + "w" * 60, "agent-longe.jsonl")
+        self.assertGreater(len(agente), 260)
+        self.addCleanup(shutil.rmtree, custo.caminho_longo(self.config), True)
+        gravar(custo.caminho_longo(base + ".jsonl"), [resposta("m1")])
+        gravar(custo.caminho_longo(agente), [resposta("a1")])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual([f["id"] for f in d["frentes"]], ["longe"])
+
+    def test_sem_transcript_sai_com_1(self):
+        for args in ([], ["--sessao", "nao-existe"], ["--sessao", "nada.jsonl"]):
+            r = self.rodar(*args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("transcript", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
