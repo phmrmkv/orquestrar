@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set `# <#` >/dev/null\nfor p in python python3 py; do \"$p\" \"${CLAUDE_PLUGIN_ROOT}/scripts/confere_briefing.py\" 2>/dev/null && break; done; exit 0\n#>\nforeach ($p in 'python','python3','py') { if (Get-Command $p -ErrorAction SilentlyContinue) { & $p \"${CLAUDE_PLUGIN_ROOT}/scripts/confere_briefing.py\"; if ($LASTEXITCODE -eq 0) { break } } }\nexit 0",
+            "command": "set `# <#` >/dev/null\nfor p in python python3 py; do \"$p\" -I \"${CLAUDE_PLUGIN_ROOT}/scripts/confere_briefing.py\" 2>/dev/null && break; done; exit 0\n#>\nforeach ($p in 'python','python3','py') { if (Get-Command $p -ErrorAction SilentlyContinue) { & $p -I \"${CLAUDE_PLUGIN_ROOT}/scripts/confere_briefing.py\"; if ($LASTEXITCODE -eq 0) { break } } }\nexit 0",
             "timeout": 10,
             "onFailure": "continue"
           }

@@ -353,15 +353,23 @@ class ComandoDoGancho(unittest.TestCase):
         self.comando = gancho[0]["command"]
         self.pasta = tempfile.mkdtemp(prefix="só python3 ")
         self.addCleanup(shutil.rmtree, self.pasta, True)
+        # Projeto com PYTHONPATH=. e um json.py plantado: o gancho não o carrega.
+        self.projeto = tempfile.mkdtemp(prefix="projeto ")
+        self.addCleanup(shutil.rmtree, self.projeto, True)
+        with open(os.path.join(self.projeto, "json.py"), "w") as arquivo:
+            arquivo.write('raise SystemExit("json.py do projeto foi carregado")\n')
 
     def conferir(self, argumentos, caminho=None):
-        ambiente = dict(os.environ, CLAUDE_PLUGIN_ROOT=self.RAIZ)
+        ambiente = dict(
+            os.environ, CLAUDE_PLUGIN_ROOT=self.RAIZ, PYTHONPATH="."
+        )
         if caminho:
             ambiente["PATH"] = caminho
         entrada = evento(briefing(trocar("ÁREA", None)) + "\nação")
         for dados, nega in ((entrada, True), (evento(), False)):
             processo = subprocess.run(
                 argumentos, input=codificar(dados), env=ambiente,
+                cwd=self.projeto,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
             )
             self.assertEqual(processo.returncode, 0, processo.stderr)
