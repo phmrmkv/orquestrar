@@ -25,7 +25,7 @@ SECOES = [
     ("ORÇAMENTO", "20 chamadas de ferramenta."),
     ("JÁ DESCARTADO", "nada"),
 ]
-CONTRATO = "Leia references/contrato-da-frente.md antes de começar."
+CONTRATO = "Leia C:/skills/orquestrar/agents/frente.md antes de começar."
 
 
 def briefing(secoes=None, contrato=True, formato="{titulo}:\n{valor}"):
@@ -230,7 +230,13 @@ class ConfereBriefing(unittest.TestCase):
 
     def test_sem_contrato(self):
         entrada = evento(briefing(contrato=False))
-        self.assertEqual(self.citados(entrada), ["contrato-da-frente.md"])
+        self.assertEqual(self.citados(entrada), ["agents/frente.md"])
+        self.assertIn("agents/revisor.md", self.rodar(entrada))
+
+    def test_qualquer_papel_vale_como_contrato(self):
+        for caminho in ("/x/agents/leitor.md", r"C:\skills\orquestrar\agents\revisor.md"):
+            prompt = "Leia e siga %s.\n\n%s" % (caminho, briefing(contrato=False))
+            self.assertIsNone(self.rodar(evento(prompt)), caminho)
 
     def test_agente_da_skill_dispensa_model_e_contrato(self):
         entrada = evento(

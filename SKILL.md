@@ -138,7 +138,7 @@ Relate ao usuário, nesta ordem:
 1. **O que ficou pronto** e onde ver.
 2. **O que você conferiu** e como. **O que não foi conferido** ou ficou pendente, sem suavizar.
 3. O que estava diferente do que ele disse, e as decisões que você tomou sem perguntar.
-4. Frentes refeitas e o motivo. Com 3 ou mais frentes, também o custo: `python "${CLAUDE_SKILL_DIR}/scripts/custo.py"`.
+4. Frentes refeitas e o motivo. Com 3 ou mais frentes, também o custo: `python "${CLAUDE_SKILL_DIR}/scripts/custo.py" --desde <AAAA-MM-DDTHH:MM em que o diário abriu>`.
 
 Houve `refazer`, ou você pegou um erro na conferência? Registre a lição, escrita para servir a outro projeto: `python "${CLAUDE_SKILL_DIR}/scripts/licoes.py" nova --projeto "..." --aconteceu "..." --cuidado "..."`. Feche o diário e encerre os processos abertos.
 

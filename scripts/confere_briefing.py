@@ -23,7 +23,8 @@ FERRAMENTAS = ("Agent", "Task")
 AGENTES_COM_MODELO_PROPRIO = ("claude-code-guide", "statusline-setup")
 
 PREFIXO_DA_SKILL = "orquestrar:"
-CONTRATO = "contrato-da-frente.md"
+# Quem não é agente da skill precisa ler as regras do papel: basta citar o arquivo.
+CONTRATO = re.compile(r"agents[\\/]+(?:frente|leitor|revisor)\.md")
 
 # (título sem acento, em expressão regular; título exibido; o que escrever)
 ITENS = (
@@ -80,7 +81,7 @@ CRITÉRIO DE ACEITE
 1. <item verificável> | prova: <comando, arquivo, medida ou captura>
 
 RELATÓRIO
-Detalhe em <.orquestracao/AAAA-MM-DD-tema/frente-N.md>. Devolva até <200> palavras na forma do contrato.
+Até <200> palavras, na forma do seu contrato. <Não cabe? Detalhe em CAMINHO COMPLETO/frente-N.md>
 
 ORÇAMENTO
 Pare e relate após <N> chamadas, após 2 tentativas sem avanço ou se o trabalho for maior que o descrito.
@@ -163,10 +164,11 @@ def faltas(entrada):
             "sem ele a frente herda o modelo da sessão."
         )
 
-    if not da_skill and CONTRATO not in briefing:
+    if not da_skill and not CONTRATO.search(briefing):
         lista.append(
-            "%s: mande a frente ler esse contrato comum, "
-            "citando o caminho do arquivo no briefing." % CONTRATO
+            "agents/frente.md: mande a frente ler as regras do papel, citando o "
+            "caminho completo no briefing (leitura: agents/leitor.md; "
+            "revisão: agents/revisor.md)."
         )
 
     return lista

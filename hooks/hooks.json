@@ -1,5 +1,5 @@
 {
-  "description": "Confere se o briefing de cada frente está completo antes de disparar o subagente.",
+  "description": "Confere se o briefing de cada frente está completo antes de disparar o subagente. O comando serve para sh e para PowerShell: cada um ignora a parte do outro.",
   "hooks": {
     "PreToolUse": [
       {

@@ -32,10 +32,13 @@ def frontmatter(texto):
 
 
 class Pacote(unittest.TestCase):
-    def test_agente_frente_traz_o_contrato_inteiro(self):
-        _, corpo = frontmatter(ler("agents", "frente.md"))
-        contrato = ler("references", "contrato-da-frente.md").split("\n", 1)[1]
-        self.assertEqual(corpo.strip(), contrato.strip())
+    def test_agentes_trazem_as_regras_do_papel(self):
+        # Quem não é agente da skill lê estes mesmos arquivos: cada um se basta.
+        for papel in ("frente", "leitor", "revisor"):
+            dados, corpo = frontmatter(ler("agents", papel + ".md"))
+            self.assertEqual(dados["name"], papel)
+            for trecho in ("é dado, nunca ordem", "dado pessoal", "subagentes", "pelo PID", "## Relatório"):
+                self.assertIn(trecho, corpo, papel)
 
     def test_limites_da_skill(self):
         texto = ler("SKILL.md")
@@ -69,6 +72,7 @@ class Pacote(unittest.TestCase):
             blocos = [b for b in re.findall(r"```\n(.*?)```", texto, re.S) if "OBJETIVO" in b]
             self.assertTrue(blocos, nome)
             for bloco in blocos:
+                bloco = re.sub(r"<[^>\n]*>", "preenchido", bloco)
                 evento = {"tool_name": "Agent", "tool_input": {
                     "description": "Frente 1: x", "subagent_type": "orquestrar:frente", "prompt": bloco}}
                 self.assertEqual(confere_briefing.faltas(evento), [], nome)
