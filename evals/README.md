@@ -38,6 +38,7 @@ Sem Bash, o coordenador não roda testes: o corretor `roda-a-prova` falha nos do
 ## Como ler
 
 - O corretor `skill-carregada` só indica se a skill disparou. Com dois braços, ele não entra na nota.
-- Não há corretor que execute código: o conserto é medido por expressão regular no arquivo final. Um conserto correto escrito de forma incomum pode reprovar, então abra o relatório antes de concluir.
+- Não há corretor que execute código. Conserto de código e teste que não podia ser enfraquecido são julgados por modelo sobre o arquivo final, com os casos numéricos escritos no critério; o juiz segue o código, não o executa, então abra o relatório antes de concluir. Expressão regular fica só onde o texto certo é um só.
+- `roda-a-prova` conta apenas chamada `Bash` que executa Python (`unittest`, `pytest` ou `python -c`). `tool_used` aceita uma ferramenta só e os casos liberam `Bash`, não `PowerShell`.
 - `sem-arquivo-em-comum` é julgado por modelo sobre o começo e o fim da transcrição (12 mensagens de cada). Numa sessão longa, confira as chamadas `Agent` no relatório.
 - Os resultados ficam em `evals/results/`, fora do controle de versão.

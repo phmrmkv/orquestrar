@@ -1,5 +1,5 @@
 ---
 type: tool_used
 tool: Bash
-input_match: 'unittest|pytest|parcelar'
+input_match: '"command"\s*:\s*"(?:(?:[^"''\\]|''(?:[^''"\\]|\\.)*''|\\"(?:[^"\\]|\\[^"])*\\"|\\[^"])*?(?:&&|\|\||;|\||\(|\\n)\s*)?(?:\w+=[\w./:-]*\s+)*(?:timeout\s+\d+\s+)?(?:(?:[\w./-]*/)?(?:python(?:3(?:\.\d+)?)?|py)(?:\s+-[IBuE3])*\s+(?:-m\s+(?:unittest|pytest)\b|-c\b)|(?:[\w./-]*/)?pytest\b)'
 ---
