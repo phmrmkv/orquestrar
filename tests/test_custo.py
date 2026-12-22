@@ -162,6 +162,69 @@ class CustoTest(unittest.TestCase):
         d = self.dados("--sessao", "s1")
         self.assertEqual([f["id"] for f in d["frentes"]], ["longe"])
 
+    def test_prefixo_longo_igual_nao_troca_de_projeto(self):
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        self.addCleanup(sys.path.remove, os.path.dirname(SCRIPT))
+        import custo
+        atual = os.path.realpath(self.cwd)
+        # Mais de 200 e menos de 260: o Windows não abre processo numa pasta maior que isso.
+        falta = 230 - len(atual) - 1
+        if falta < 1:
+            self.skipTest("pasta temporária já longa demais")
+        partes = []
+        while falta > 0:
+            partes.append("d" * min(50, falta))
+            falta -= len(partes[-1]) + 1
+        fundo = os.path.join(atual, *partes)
+        os.makedirs(fundo)
+        self.cwd = fundo
+        nome = custo.nome_do_projeto(fundo)
+        self.assertGreater(len(nome), 200)
+        outra = fundo[:-1] + "e"
+
+        def sessao(sufixo, sid, cwd, mtime):
+            caminho = os.path.join(self.projeto(nome[:200] + "-" + sufixo), sid + ".jsonl")
+            caminho = custo.caminho_longo(caminho)
+            gravar(caminho, [{"type": "user", "cwd": cwd}, resposta("m-" + sid)])
+            os.utime(caminho, (mtime, mtime))
+
+        def recusa():
+            r = self.rodar("--json")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("--sessao", r.stderr)
+
+        self.addCleanup(shutil.rmtree, custo.caminho_longo(self.config), True)
+        sessao("bbb", "alheia", outra, 2000)
+        recusa()  # uma candidata só, e é de outro projeto
+        sessao("ccc", "alheia2", outra + "2", 3000)
+        recusa()
+        minha = fundo.replace("\\", "/").upper() if os.name == "nt" else fundo
+        sessao("aaa", "minha", minha, 1000)
+        self.assertEqual(self.dados()["sessao"], "minha")
+
+    def test_iterations_message_ja_esta_no_topo(self):
+        linha = resposta("m1", entrada=2, e1h=300, leitura=40, saida=7)
+        uso = linha["message"]["usage"]
+        uso["iterations"] = [dict(uso, type="message")]  # formato gravado pelo Claude Code
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [linha])
+        d = self.dados("--sessao", "s1")["total"]
+        self.assertEqual((d["entrada"], d["escrita_cache"], d["leitura_cache"], d["saida"]),
+                         (2, 300, 40, 7))
+
+    def test_conselheiro_entra_na_soma_uma_vez_com_o_modelo(self):
+        linha = resposta("m1", modelo="claude-sonnet-x", entrada=412, saida=531)
+        linha["message"]["usage"]["iterations"] = [
+            {"type": "message", "input_tokens": 412, "output_tokens": 531},
+            {"type": "advisor_message", "model": "claude-opus-x",
+             "input_tokens": 823000, "output_tokens": 1612},
+        ]
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [linha, linha])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["entrada"], 823412)
+        self.assertEqual(d["total"]["saida"], 2143)
+        self.assertEqual(d["total"]["respostas"], 1)
+        self.assertEqual(d["coordenador"]["modelo"], "sonnet-x+opus-x")
+
     def test_sem_transcript_sai_com_1(self):
         for args in ([], ["--sessao", "nao-existe"], ["--sessao", "nada.jsonl"]):
             r = self.rodar(*args)

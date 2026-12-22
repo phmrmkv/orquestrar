@@ -67,6 +67,30 @@ def _transcripts(pasta):
         return []
 
 
+def _mesma_pasta(a, b):
+    """No Windows não liga para caixa nem para o sentido da barra."""
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def _pasta_inicial(transcript):
+    """O "cwd" da primeira linha que o traz: a pasta em que a sessão começou."""
+    for obj in linhas_json(transcript, [0]):
+        if isinstance(obj.get("cwd"), str):
+            return obj["cwd"]
+    return None
+
+
+def _e_do_projeto(pasta, atual):
+    for transcript in _transcripts(pasta):
+        try:
+            inicial = _pasta_inicial(transcript)
+        except OSError:
+            continue
+        if inicial and _mesma_pasta(inicial, atual):
+            return True
+    return False
+
+
 def achar_sessao(sessao=None):
     """Devolve o caminho do transcript do coordenador."""
     visivel = pasta_projetos()
@@ -90,7 +114,13 @@ def achar_sessao(sessao=None):
     if not escolhidas:  # a letra da unidade no Windows pode mudar de caixa
         escolhidas = [p for p in pastas if p.name.lower() == atual.lower()]
     if not escolhidas and len(atual) > 200:  # nomes longos são cortados e ganham um sufixo
-        escolhidas = [p for p in pastas if p.name.startswith(atual[:200])]
+        # O começo igual não basta: outro projeto pode ter os mesmos 200 caracteres.
+        candidatas = [p for p in pastas if p.name.startswith(atual[:200])]
+        escolhidas = [p for p in candidatas if _e_do_projeto(p.path, os.getcwd())]
+        if candidatas and len(escolhidas) != 1:
+            raise SemTranscript("Não dá para saber qual transcript em %s é o da pasta atual "
+                                "(caminho longo). Use --sessao com o ID ou o caminho do .jsonl."
+                                % visivel)
     arquivos = [a for p in escolhidas for a in _transcripts(p.path)]
     if not arquivos:
         raise SemTranscript("Nenhum transcript do projeto da pasta atual em %s. "
@@ -126,8 +156,30 @@ def _numero(valor):
     return valor if isinstance(valor, (int, float)) else 0
 
 
+# Tipos de usage.iterations que a API cobra fora do total do topo.
+FORA_DO_TOPO = ("advisor_message", "compaction")
+
+
+def _valores(uso):
+    """Os números de um bloco de usage, na ordem de CAMPOS."""
+    detalhe = uso.get("cache_creation")
+    detalhe = detalhe if isinstance(detalhe, dict) else {}
+    return [_numero(uso.get("input_tokens")),
+            _numero(uso.get("cache_creation_input_tokens")),
+            _numero(detalhe.get("ephemeral_5m_input_tokens")),
+            _numero(detalhe.get("ephemeral_1h_input_tokens")),
+            _numero(uso.get("cache_read_input_tokens")),
+            _numero(uso.get("output_tokens"))]
+
+
+def _maiores(a, b):
+    return [max(x, y) for x, y in zip(a, b)]
+
+
 def ler_transcript(caminho, desde, quebradas, descricoes=None):
-    """Devolve ({message.id: (modelo, usage)}, duração em segundos).
+    """Devolve ({message.id: (modelo, usage, extras)}, duração em segundos).
+
+    `extras` é {posição em usage.iterations: (modelo, usage)} do que o topo não inclui.
 
     A mesma resposta aparece em várias linhas: fica o maior valor de cada campo.
     Se `descricoes` vier, recolhe nela {agentId: descrição} das chamadas de agente.
@@ -152,18 +204,21 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None):
         modelo = msg.get("model")
         if not isinstance(uso, dict) or modelo == "<synthetic>":
             continue
-        detalhe = uso.get("cache_creation")
-        detalhe = detalhe if isinstance(detalhe, dict) else {}
-        novo = [_numero(uso.get("input_tokens")),
-                _numero(uso.get("cache_creation_input_tokens")),
-                _numero(detalhe.get("ephemeral_5m_input_tokens")),
-                _numero(detalhe.get("ephemeral_1h_input_tokens")),
-                _numero(uso.get("cache_read_input_tokens")),
-                _numero(uso.get("output_tokens"))]
+        novo = _valores(uso)
         chave = msg.get("id") or obj.get("requestId") or obj.get("uuid")
+        extras = {}
         if chave in respostas:
-            novo = [max(a, b) for a, b in zip(novo, respostas[chave][1])]
-        respostas[chave] = (modelo or "?", novo)
+            _, anterior, extras = respostas[chave]
+            novo = _maiores(novo, anterior)
+        iteracoes = uso.get("iterations")
+        for posicao, item in enumerate(iteracoes if isinstance(iteracoes, list) else []):
+            if not isinstance(item, dict) or item.get("type") not in FORA_DO_TOPO:
+                continue
+            valores = _valores(item)
+            if posicao in extras:
+                valores = _maiores(valores, extras[posicao][1])
+            extras[posicao] = (item.get("model") or modelo or "?", valores)
+        respostas[chave] = (modelo or "?", novo, extras)
     duracao = ultimo - primeiro if primeiro is not None else 0
     return respostas, duracao
 
@@ -171,15 +226,20 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None):
 def somar(respostas, duracao):
     total = dict.fromkeys(CAMPOS, 0)
     modelos = Counter()
-    for modelo, valores in respostas:
-        entrada, escrita, e5m, e1h, leitura, saida = valores
-        # Sem detalhe (ou com detalhe incompleto), o resto conta como 5 min.
-        escrita = max(escrita, e5m + e1h)
-        for campo, valor in zip(CAMPOS, (entrada, escrita, escrita - e1h, e1h, leitura, saida)):
-            total[campo] += valor
+    conselheiros = []
+    for modelo, valores, extras in respostas:
+        for outro, numeros in [(modelo, valores)] + list(extras.values()):
+            entrada, escrita, e5m, e1h, leitura, saida = numeros
+            # Sem detalhe (ou com detalhe incompleto), o resto conta como 5 min.
+            escrita = max(escrita, e5m + e1h)
+            for campo, valor in zip(CAMPOS, (entrada, escrita, escrita - e1h, e1h, leitura, saida)):
+                total[campo] += valor
         modelos[modelo] += 1
+        conselheiros.extend(m for m, _ in extras.values())
     total["respostas"] = sum(modelos.values())
-    total["modelo"] = "+".join(m.replace("claude-", "", 1) for m, _ in modelos.most_common())
+    nomes = [m for m, _ in modelos.most_common()]
+    nomes += sorted(set(conselheiros) - set(nomes))
+    total["modelo"] = "+".join(m.replace("claude-", "", 1) for m in nomes)
     total["peso"] = round(sum(total[c] * p for c, p in PESOS.items()), 2)
     total["duracao_s"] = int(round(duracao))
     return total
