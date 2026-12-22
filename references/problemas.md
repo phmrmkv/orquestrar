@@ -27,12 +27,12 @@ Ache a causa antes de tentar de novo. Reenviar igual repete o resultado.
 A frente trabalhou em cópia separada e o usuário não autorizou commit. Na pasta do projeto:
 
 ```
-git -C <cópia> add -A
+git -C <cópia> add -- <arquivos da frente>
 git -C <cópia> diff --cached --binary --output=<pasta temporária>/frente-N.patch
 git apply --3way <pasta temporária>/frente-N.patch
 ```
 
-O `add` só mexe no índice da cópia. Se a cópia nasceu de outro commit, o `--3way` marca o conflito em vez de sobrescrever. Confira com `git status` e só então apague a cópia (`git worktree remove`).
+O `add` só mexe no índice da cópia. Se a cópia nasceu de outro commit, o `--3way` marca o conflito em vez de sobrescrever. Arquivo que a frente criou fora da área fica de fora: veja no `git -C <cópia> status` o que sobrou. Confira com `git status` na sua pasta e só então apague a cópia com `git worktree remove --force <cópia>`: o `--force` é preciso porque ela guarda mudanças sem commit, que você já trouxe.
 
 ## Limite de uso à vista
 

@@ -10,7 +10,7 @@ Escolha **um** dos caminhos. Instalar por dois deixa a skill em dobro.
 
 ### Claude Code
 
-No terminal:
+Precisa do Git instalado. No terminal:
 
 ```
 claude plugin install orquestrar --marketplace phmrmkv/orquestrar
@@ -32,7 +32,7 @@ Assim vem tudo: a skill, os três agentes prontos, o gancho que confere o briefi
 npx skills add phmrmkv/orquestrar -g
 ```
 
-Vem a skill, sem os agentes prontos e sem o gancho. O que muda em cada ferramenta está em [references/outras-ferramentas.md](references/outras-ferramentas.md).
+Precisa do Node.js 22.20 ou mais novo. Vem a skill, sem os agentes prontos e sem o gancho. O que muda em cada ferramenta está em [references/outras-ferramentas.md](references/outras-ferramentas.md).
 
 ## Usar
 
@@ -43,7 +43,17 @@ Peça com as suas palavras:
 - `avalie a entrega da frente 2`
 - `use um workflow para trocar a biblioteca de datas nos 40 arquivos`
 
-Se a tarefa for pequena, ela resolve direto, sem abrir agente.
+Se a tarefa for pequena, ela resolve direto, sem abrir agente. O último exemplo usa os roteiros: no plano Pro, ligue antes *Dynamic workflows* em `/config`.
+
+Exemplo de verdade, de um dos casos de teste. O pedido foi `Orquestre com 3 frentes em paralelo estas três mudanças na loja: ...`, e o relatório final, resumido:
+
+> As três mudanças estão prontas, e os 3 testes, que antes falhavam, agora passam.
+>
+> Li o código final das duas frentes e testei também valor zero, alíquota 0, meio centavo e empate nas vendas.
+>
+> **Usei 2 frentes em vez de 3:** as mudanças 1 e 2 ficam no mesmo arquivo, e em paralelo uma poderia sobrescrever a outra.
+>
+> **Decisões que tomei sem perguntar:** meio centavo arredonda para cima; produtos empatados ficam na ordem em que vieram.
 
 ## O que ela faz
 
@@ -83,9 +93,20 @@ Do uso diário, medido em mais de mil disparos de agente. O que a medição most
 | 9 dos 24 defeitos só apareceram na revisão independente, vários depois de aprovados | Entrega de risco é revisada antes de ser aprovada |
 | Pedir o conserto ao mesmo agente resolveu cerca de 17 de 18 vezes | O ajuste volta para quem fez |
 | Quem coordena gastou 61% do total, a maior parte relendo a própria conversa | Detalhe em arquivo, conversa curta |
-| 9% dos agentes, os de tarefa grande demais, gastaram 41% do custo de todos | Um agente, uma entrega pequena |
+| 9% dos agentes, os de tarefa grande demais, ficaram com 41% de tudo o que os agentes gastaram | Um agente, uma entrega pequena |
 
 São contagens do uso de uma pessoa (582 briefings; nas refações, uma amostra de 15 sessões e 276 entregas), não um estudo controlado.
+
+## Quanto custa
+
+Coordenar tem preço. O mesmo pedido, em sessões reais, com a skill e sem ela (Opus coordenando, Sonnet nas frentes):
+
+| Trabalho | Com a skill | Sem a skill |
+| --- | --- | --- |
+| Seis casos pequenos, duas vezes cada um (soma) | US$ 2,37 em 7 min | US$ 1,68 em 7 min |
+| Cinco módulos a partir de um documento (média) | US$ 0,81 em 2 min 46 s, 3 sessões | US$ 0,75 em 2 min 26 s, 5 sessões |
+
+O código saiu certo dos dois lados. Ou seja: em tarefa curta e bem descrita, o modelo sozinho dá conta e a skill só custa mais. Use quando o trabalho tem muitas partes, dura horas ou o erro sai caro. O ganho nesse tipo de trabalho vem do uso contado acima; lado a lado, ainda não foi medido.
 
 ## Atualizar e remover
 
@@ -94,6 +115,7 @@ No Claude Code:
 ```
 claude plugin update orquestrar@orquestrar
 claude plugin uninstall orquestrar@orquestrar
+claude plugin marketplace remove orquestrar
 ```
 
 Instalada com `npx skills`:
@@ -110,6 +132,8 @@ O perfil e as suas lições ficam em `~/.claude/orquestrar/` e não são apagado
 ```
 python -m unittest discover -s tests
 ```
+
+No macOS e no Linux, `python3`.
 
 Os casos que comparam sessões com e sem a skill estão em [evals/](evals/README.md). Achou um erro ou tem uma lição que serve para todo mundo? Abra uma issue com o que aconteceu e o que deveria ter acontecido.
 

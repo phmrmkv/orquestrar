@@ -20,4 +20,5 @@ Se a ferramenta, o plano ou a sessão não deixar abrir subagente, faça as fren
 2. Onde a skill diz `${CLAUDE_SKILL_DIR}`, use o caminho da pasta que contém o `SKILL.md`.
 3. Sem como continuar um subagente que terminou, o `refazer` é um agente novo com briefing consolidado.
 4. Apelidos como `haiku`, `sonnet` e `opus` são do Claude Code: escolha o equivalente por custo e capacidade. Sem Workflow, rode o piloto e depois ondas de subagentes.
-5. A página do Gemini CLI avisa que, no plano gratuito e no Google One, ele foi substituído pelo Antigravity CLI. Confirme qual dos dois está em uso: a linha da tabela não vale para o Antigravity.
+5. `custo.py` só lê sessões do Claude Code. Em outra ferramenta, pule esse comando e diga que o custo não foi medido.
+6. A página do Gemini CLI avisa que, no plano gratuito e no Google One, ele foi substituído pelo Antigravity CLI. Confirme qual dos dois está em uso: a linha da tabela não vale para o Antigravity.

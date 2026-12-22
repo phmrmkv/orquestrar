@@ -140,7 +140,7 @@ Relate ao usuário, nesta ordem:
 3. O que estava diferente do que ele disse, e as decisões que você tomou sem perguntar.
 4. Frentes refeitas e o motivo. Com 3 ou mais frentes, também o custo: `python "${CLAUDE_SKILL_DIR}/scripts/custo.py" --desde <AAAA-MM-DDTHH:MM em que o diário abriu>`.
 
-Houve `refazer`, ou você pegou um erro na conferência? Registre a lição, escrita para servir a outro projeto: `python "${CLAUDE_SKILL_DIR}/scripts/licoes.py" nova --projeto '...' --aconteceu '...' --cuidado '...'` (aspas simples, para o shell não executar nada do texto). Feche o diário e encerre os processos abertos.
+Houve `refazer`, ou você pegou um erro na conferência? Registre a lição, escrita para servir a outro projeto: `python "${CLAUDE_SKILL_DIR}/scripts/licoes.py" nova --projeto '...' --aconteceu '...' --cuidado '...'` (aspas simples por fora e nenhuma aspa dentro do texto, senão o shell o corta ou executa). Feche o diário e encerre os processos abertos.
 
 ## Mantenha a sua conversa curta
 
