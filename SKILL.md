@@ -32,7 +32,7 @@ Coordenar pede o modelo mais forte disponível. Se a sessão estiver num modelo 
 | Decisão em aberto | Decida ou pergunte antes. Frente não pergunta no meio |
 
 - **Quantas:** se o usuário disser um número, use esse. Se não couber sem conflito, use menos e diga por quê.
-- **Tamanho:** uma frente, uma entrega, de umas 15 a 60 chamadas de ferramenta. Menor, junte com outra ou faça você: só abrir a frente já custa. Maior, corte em duas: poucas frentes gigantes são o que mais gasta e mais atrasa.
+- **Tamanho:** uma frente, uma entrega, de umas 15 a 60 chamadas de ferramenta. Menor, junte com outra ou faça você: só abrir a frente já custa. Maior, corte em duas: poucas frentes gigantes são o que mais gasta e mais atrasa. Equilibre as que rodam juntas: o trabalho só termina com a mais longa.
 - **Duas frentes ao mesmo tempo nunca editam o mesmo arquivo na mesma pasta.** Antes de disparar, liste os arquivos de cada uma e cruze as listas. Bateu? Junte as duas numa frente, rode em sequência ou dê a cada uma a sua cópia com `isolation: "worktree"`. Porta, build e pasta de saída contam como arquivo. A cópia nasce da branch principal do remoto, não do que você tem aberto ([como acertar](references/problemas.md)).
 - **Na mesma pasta, a edição de uma quebra o teste da outra.** Cada frente roda só os testes da própria área; a suíte inteira é sua, quando todas terminarem. Se a prova exige o projeto inteiro parado (build, tipos), use cópias.
 - **Uma produz o que a outra consome?** Congele o formato antes e cole o mesmo exemplo literal nos dois briefings. Criam coisas irmãs (telas, textos)? Dê a mesma referência de estilo e compare lado a lado antes de aprovar.
@@ -102,7 +102,7 @@ Pare e relate após <N> chamadas, após 2 tentativas sem avanço ou se o trabalh
 
 ## 6. Confira cada entrega assim que chegar
 
-**O relatório é uma alegação. Só aprove o que você mesmo viu.** Faça numa passada: na mesma mensagem, leia o que mudou e rode as provas; na seguinte, dê o veredito. Prova a mais (defeito plantado, conta refeita por outro caminho) só onde o erro custa caro ou algo não fechou.
+**O relatório é uma alegação. Só aprove o que você mesmo viu.** Faça numa passada: na mesma mensagem, leia o que mudou e rode as provas, com tempo-limite; na seguinte, dê o veredito. Prova a mais (defeito plantado, conta refeita por outro caminho) só onde o erro custa caro ou algo não fechou.
 
 | Entrega | O que você abre |
 | --- | --- |
