@@ -30,4 +30,4 @@ Copie o modelo abaixo, apague o que não usa e escreva como quem dá uma ordem. 
 
 ## Lições suas
 
-`licoes.py nova` grava em `~/.claude/orquestrar/licoes.md`, ou no arquivo de `ORQUESTRAR_LICOES`. A busca junta as suas com as gerais que vêm com a skill. Quando uma lição se repete em três datas (`licoes.py promover`), ela merece virar regra fixa no perfil.
+`licoes.py nova` grava em `~/.claude/orquestrar/licoes.md`, ou no arquivo de `ORQUESTRAR_LICOES`. A busca junta as suas com as gerais que vêm com a skill. Quando uma lição se repete três vezes (`licoes.py promover`), ela merece virar regra fixa no perfil.

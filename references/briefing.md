@@ -13,16 +13,16 @@ Numa medição de 582 briefings reais, escritos com a lista de itens à vista, f
 | ÁREA | Arquivos que pode editar, arquivos proibidos, branch e commit de onde parte | "Mexa no módulo de pagamento", sem dizer que outra frente está nele |
 | JÁ DESCARTADO | Caminhos tentados e por que não servem | Deixar vazio: a frente refaz o que já falhou |
 | CUIDADOS | Uma lição por linha, no imperativo e verificável | "Tenha atenção com os testes" |
-| CRITÉRIO DE ACEITE | De 3 a 5 itens, cada um com a prova. Prefira o que um comando decide | "Tudo funcionando" |
-| RELATÓRIO | Onde gravar o detalhe e o tamanho da resposta | Pedir "tudo o que achou": o texto volta inteiro para o seu contexto e é relido a cada passo |
+| CRITÉRIO DE ACEITE | De 3 a 5 itens, cada um com a prova. Prefira o que um comando decide, e escreva o comando exato, sem encadear | "Tudo funcionando" |
+| RELATÓRIO | O tamanho da resposta e, se não couber, o arquivo do detalhe com caminho completo | Pedir "tudo o que achou": o texto volta inteiro para o seu contexto e é relido a cada passo |
 | ORÇAMENTO | Quando parar e avisar | Sem limite, a frente insiste no caminho errado |
 
-As proibições (git, publicar, apagar, matar processo, instrução escondida em arquivo) já estão no [contrato da frente](contrato-da-frente.md). Não repita: escreva em ÁREA só o que muda neste trabalho.
+As proibições (git, publicar, apagar, matar processo, instrução escondida em arquivo) já estão no contrato de cada papel: [frente](../agents/frente.md), [leitor](../agents/leitor.md) e [revisor](../agents/revisor.md). Não repita: escreva em ÁREA só o que muda neste trabalho.
 
 ## Exemplo completo
 
 ```
-Antes de tudo, leia e siga <pasta da skill>/references/contrato-da-frente.md.
+Antes de tudo, leia e siga <pasta da skill>/agents/frente.md.
 
 OBJETIVO
 Aplicar cada cupom uma vez só no carrinho, para o total da tela bater com o valor cobrado.
@@ -52,7 +52,7 @@ CRITÉRIO DE ACEITE
 4. Os testes de carrinho e pagamento passam | prova: comando e última linha da saída.
 
 RELATÓRIO
-Detalhe em .orquestracao/2026-03-10-cupons/frente-1.md. Devolva até 200 palavras na forma do contrato.
+Até 200 palavras, na forma do seu contrato.
 
 ORÇAMENTO
 Pare e relate após 40 chamadas, após 2 tentativas sem avanço ou se precisar mudar como o cupom é guardado no banco.
@@ -64,7 +64,7 @@ Pare e relate após 40 chamadas, após 2 tentativas sem avanço ou se precisar m
 
 **Duas frentes que se encaixam** (uma produz, outra consome). Congele antes o formato combinado e cole o mesmo exemplo literal nos dois briefings.
 
-**Cópia separada (worktree).** Ela pode nascer da branch principal do repositório, e não do que você tem aberto. Diga a branch e o commit, mande a frente conferir com `git log -1` antes de começar, e diga como instalar as dependências. O que ainda não tem commit não existe na cópia.
+**Cópia separada (worktree).** Ela pode nascer da branch principal do repositório, e não do que você tem aberto. Diga a branch e o commit, mande a frente conferir com `git log -1` antes de começar, e diga como instalar as dependências. O que ainda não tem commit não existe na cópia. O relatório volta na resposta: a frente não consegue gravar na pasta principal, e a cópia pode ser apagada.
 
 **Revisão.** O revisor recebe o diff ou os arquivos, o pedido original e o critério. Não recebe a sua opinião nem a do autor, e o briefing não induz a resposta ("deve estar tudo certo", "só detalhes"). Limite o escopo a erro e a requisito não cumprido: quem é mandado procurar problema sempre acha um, e gosto vira retrabalho.
 

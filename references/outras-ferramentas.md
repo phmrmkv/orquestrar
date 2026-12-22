@@ -16,7 +16,7 @@ Se a ferramenta, o plano ou a sessão não deixar abrir subagente, faça as fren
 
 ## Observações
 
-1. Os agentes `orquestrar:*` podem não existir: use um genérico e mande ler `references/contrato-da-frente.md` pelo caminho completo.
+1. Os agentes `orquestrar:*` podem não existir: use um genérico e mande ler o contrato do papel pelo caminho completo: `agents/frente.md`, `agents/leitor.md` ou `agents/revisor.md`. O cabeçalho entre `---` é do Claude Code: ignore.
 2. Onde a skill diz `${CLAUDE_SKILL_DIR}`, use o caminho da pasta que contém o `SKILL.md`.
 3. Sem como continuar um subagente que terminou, o `refazer` é um agente novo com briefing consolidado.
 4. Apelidos como `haiku`, `sonnet` e `opus` são do Claude Code: escolha o equivalente por custo e capacidade. Sem Workflow, rode o piloto e depois ondas de subagentes.
