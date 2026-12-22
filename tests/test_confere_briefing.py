@@ -149,9 +149,13 @@ class ConfereBriefing(unittest.TestCase):
                     self.assertEqual(self.citados(evento(prompt)), [titulo])
 
     def test_vazio_antes_de_outro_titulo(self):
+        # Só título conhecido encerra a seção; CUIDADOS é o que vem depois de
+        # JÁ DESCARTADO no modelo.
         for formato, outro in (
-            ("## {titulo}\n{valor}", "## Regras\ntexto"),
-            ("{titulo}:\n{valor}", "REGRAS GERAIS:\ntexto"),
+            ("## {titulo}\n{valor}", "## Cuidados\ntexto"),
+            ("{titulo}:\n{valor}", "CUIDADOS:\ntexto"),
+            ("{titulo}\n{valor}", "CUIDADOS\nRode os testes."),
+            ("{titulo}\n{valor}", "CUIDADOS"),
         ):
             with self.subTest(outro):
                 prompt = briefing(trocar("JÁ DESCARTADO", ""), formato=formato)
@@ -270,6 +274,117 @@ class ConfereBriefing(unittest.TestCase):
         motivo = self.rodar_processo(evento(prompt))
         self.assertIn("não foi disparada", motivo)
         self.assertIn("ÁREA: escreva os arquivos", motivo)
+
+    def test_linha_interna_do_campo_e_conteudo(self):
+        for interna in ("PODE EDITAR:", "API:", "**API:**", "### Pode editar"):
+            for formato in ("{titulo}\n{valor}", "## {titulo}\n{valor}"):
+                with self.subTest(interna=interna, formato=formato):
+                    secoes = trocar("ÁREA", interna + "\n- src/a.py")
+                    prompt = briefing(secoes, formato=formato)
+                    self.assertIsNone(self.rodar(evento(prompt)))
+
+    def test_titulo_numerado_ou_em_lista(self):
+        for formato in (
+            "1. {titulo}\n{valor}",
+            "1) {titulo}: {valor}",
+            "### 1. {titulo}\n{valor}",
+            "- {titulo}: {valor}",
+            "* {titulo}: {valor}",
+            "- **{titulo}:** {valor}",
+            "1. **{titulo}**\n{valor}",
+        ):
+            with self.subTest(formato):
+                self.assertIsNone(self.rodar(evento(briefing(formato=formato))))
+                prompt = briefing(trocar("ÁREA", ""), formato=formato)
+                self.assertEqual(self.citados(evento(prompt)), ["ÁREA"])
+
+    def test_item_de_lista_com_nome_de_titulo_nao_nega(self):
+        prompt = briefing(trocar("CONTEXTO", "- Área: vendas"))
+        self.assertIsNone(self.rodar(evento(prompt)))
+
+    def test_motivo_diz_o_formato_do_titulo(self):
+        motivo = self.rodar(evento("oi"))
+        self.assertIn('por exemplo "ÁREA: src/soma.py"', motivo)
+        self.assertNotIn("por exemplo", self.rodar(evento(model=None)))
+
+    def bloco_da_skill(self):
+        raiz = os.path.dirname(os.path.dirname(ORIGINAL))
+        with open(os.path.join(raiz, "SKILL.md"), encoding="utf-8") as arquivo:
+            secao = arquivo.read().split("## 4. Escreva o briefing")[1]
+        return secao.split("```\n")[1]
+
+    def test_modelo_igual_ao_da_skill(self):
+        self.assertEqual(self.gancho.MODELO, self.bloco_da_skill())
+
+    def test_modelo_sem_preencher_e_negado(self):
+        prompt = CONTRATO + "\n\n" + self.bloco_da_skill()
+        self.assertEqual(
+            sorted(self.citados(evento(prompt))),
+            sorted(titulo for titulo, _ in SECOES),
+        )
+
+
+def achar_sh():
+    git = r"C:\Program Files\Git\usr\bin\sh.exe"
+    return shutil.which("sh") or (git if os.path.exists(git) else None)
+
+
+class ComandoDoGancho(unittest.TestCase):
+    """O texto de hooks.json, rodado pelos shells que o Claude Code usa."""
+
+    RAIZ = os.path.dirname(os.path.dirname(ORIGINAL))
+
+    def setUp(self):
+        caminho = os.path.join(self.RAIZ, "hooks", "hooks.json")
+        with open(caminho, encoding="utf-8") as arquivo:
+            gancho = json.load(arquivo)["hooks"]["PreToolUse"][0]["hooks"]
+        self.assertEqual(len(gancho), 1)
+        self.comando = gancho[0]["command"]
+        self.pasta = tempfile.mkdtemp(prefix="só python3 ")
+        self.addCleanup(shutil.rmtree, self.pasta, True)
+
+    def conferir(self, argumentos, caminho=None):
+        ambiente = dict(os.environ, CLAUDE_PLUGIN_ROOT=self.RAIZ)
+        if caminho:
+            ambiente["PATH"] = caminho
+        entrada = evento(briefing(trocar("ÁREA", None)) + "\nação")
+        for dados, nega in ((entrada, True), (evento(), False)):
+            processo = subprocess.run(
+                argumentos, input=codificar(dados), env=ambiente,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+            )
+            self.assertEqual(processo.returncode, 0, processo.stderr)
+            self.assertEqual(processo.stderr, b"")
+            if nega:
+                saida = json.loads(processo.stdout.decode("utf-8"))
+                motivo = saida["hookSpecificOutput"]["permissionDecisionReason"]
+                self.assertIn("- ÁREA: escreva", motivo)
+            else:
+                self.assertEqual(processo.stdout, b"")
+
+    @unittest.skipUnless(achar_sh(), "sem sh nesta máquina")
+    def test_sh(self):
+        self.conferir([achar_sh(), "-c", self.comando])
+
+    @unittest.skipUnless(achar_sh(), "sem sh nesta máquina")
+    def test_sh_so_com_python3(self):
+        falso = os.path.join(self.pasta, "python3")
+        real = sys.executable.replace("\\", "/")
+        with open(falso, "w", encoding="utf-8", newline="\n") as arquivo:
+            arquivo.write('#!/bin/sh\nexec "%s" "$@"\n' % real)
+        os.chmod(falso, 0o755)
+        self.conferir([achar_sh(), "-c", self.comando], caminho=self.pasta)
+
+    @unittest.skipUnless(shutil.which("powershell"), "sem PowerShell")
+    def test_powershell(self):
+        # O Claude Code troca o marcador por ${env:...} antes de chamar.
+        comando = self.comando.replace(
+            "${CLAUDE_PLUGIN_ROOT}", "${env:CLAUDE_PLUGIN_ROOT}"
+        )
+        self.conferir([
+            shutil.which("powershell"), "-NoProfile", "-NonInteractive",
+            "-Command", comando,
+        ])
 
 
 if __name__ == "__main__":
