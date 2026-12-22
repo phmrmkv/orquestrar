@@ -81,7 +81,9 @@ class Pacote(unittest.TestCase):
         achadas = licoes.extrair(ler("references", "licoes-gerais.md"), "x")
         self.assertGreaterEqual(len(achadas), 60)
         for licao in achadas:
-            self.assertTrue(licao["datas"] and licao["cuidado"].strip(), licao)
+            self.assertTrue(licao["vezes"] and licao["cuidado"].strip(), licao)
+            # Por privacidade, as lições publicadas dizem quantas vezes, não quando.
+            self.assertEqual(licao["datas"], [], licao)
 
     def test_nada_pessoal_nem_travessao(self):
         proibidos = (

@@ -4,12 +4,14 @@
 Uso:
   python licoes.py buscar "<palavras do trabalho>" [--n 8] [--completa] [--json]
   python licoes.py nova --projeto X --aconteceu Y --cuidado Z [--data dd/mm/aaaa]
+                       [--mesmo-assim]
   python licoes.py repetir "<trecho>" [--data dd/mm/aaaa]
   python licoes.py promover [--minimo 3]
 
 Arquivos: --arquivo (repetível); senão ORQUESTRAR_LICOES; senão
 ~/.claude/orquestrar/licoes.md. As lições gerais da skill entram sempre,
-salvo --sem-gerais, e nunca são alteradas.
+salvo --sem-gerais, e nunca são alteradas. Só são lidas as tabelas cuja primeira
+coluna se chama Data ou Vezes, fora de blocos de código.
 Saída: 0 certo, 1 falha, 2 uso errado.
 """
 import argparse
@@ -20,6 +22,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -40,6 +43,9 @@ VAZIAS = frozenset(
     "eu foi ja mais mas na nas no nos o os ou para pela pelo por pra que se sem ser "
     "seu sua um uma".split())
 DATA = re.compile(r"(?<!\d)(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})(?!\d)")
+VEZES = re.compile(r"(?<![\d/])(\d+)\s*vez(?:es)?\b", re.IGNORECASE)
+CERCA = re.compile(r"\s*(`{3,}|~{3,})(.*)")
+NEGACOES = frozenset("nao nunca sem jamais evite".split())
 
 
 class Falha(Exception):
@@ -60,13 +66,15 @@ def normalizar(texto):
 
 def singular(palavra):
     """Redução simples de plural (palavra já sem acento)."""
-    if len(palavra) <= 3:
-        return palavra
-    for fim, troca in (("oes", "ao"), ("aes", "ao"), ("ais", "al"), ("eis", "el"),
-                       ("ois", "ol"), ("uis", "ul"), ("ns", "m"), ("s", "")):
-        if palavra.endswith(fim):
-            palavra = palavra[:-len(fim)] + troca
-            break
+    if len(palavra) > 3:
+        for fim, troca in (("oes", "ao"), ("aes", "ao"), ("ais", "al"), ("eis", "el"),
+                           ("ois", "ol"), ("uis", "ul"), ("s", "")):
+            if palavra.endswith(fim):
+                palavra = palavra[:-len(fim)] + troca
+                break
+    # "item/itens" e "token/tokens": o "m" final vira "n" nos dois lados.
+    if palavra.endswith("m"):
+        palavra = palavra[:-1] + "n"
     # "árvore/árvores" e "mês/meses" precisam terminar iguais.
     if len(palavra) > 3 and palavra.endswith(("re", "ze", "se")):
         palavra = palavra[:-1]
@@ -136,23 +144,51 @@ def datas_de(celula):
     return achadas
 
 
+def mapear(linhas):
+    """Onde estão as lições num Markdown (linhas sem o fim de linha).
+
+    Devolve (índices das linhas de lição, índice do primeiro separador de uma
+    tabela de lições ou None, se o texto termina com um bloco de código aberto).
+    """
+    achadas, separador, cerca, na_tabela = [], None, "", False
+    for i, linha in enumerate(linhas):
+        achada = CERCA.match(linha)
+        marca, resto = achada.groups() if achada else ("", "")
+        if cerca:
+            if marca.startswith(cerca) and not resto.strip():
+                cerca = ""
+            continue
+        # Cerca que abre e fecha na mesma linha não é bloco.
+        if marca and ("`" if marca[0] == "`" else "~~~") not in resto:
+            cerca, na_tabela = marca, False
+            continue
+        if not linha.strip():
+            continue  # linha em branco no meio não solta as lições de baixo
+        if not linha.startswith("|"):
+            na_tabela = False
+        elif i + 1 < len(linhas) and e_separador(linhas[i + 1]):  # cabeçalho
+            na_tabela = (len(celulas(linha)) >= 4 and len(celulas(linhas[i + 1])) >= 4
+                         and normalizar(valores(linha)[0]) in ("data", "vezes"))
+        elif e_separador(linha):
+            if na_tabela and separador is None:
+                separador = i
+        elif na_tabela and len(celulas(linha)) >= 4:
+            achadas.append(i)
+    return achadas, separador, bool(cerca)
+
+
 def extrair(texto, arquivo):
     """Todas as lições de um texto Markdown."""
-    linhas = texto.split("\n")
+    linhas = [linha.rstrip("\r") for linha in texto.split("\n")]
     licoes = []
-    for i, linha in enumerate(linhas):
-        linha = linha.rstrip("\r")
-        partes = valores(linha)
-        if len(partes) < 4 or e_separador(linha):
-            continue
-        if i + 1 < len(linhas) and e_separador(linhas[i + 1]):
-            continue
-        if normalizar(partes[0]) == "data":
-            continue
+    for i in mapear(linhas)[0]:
+        partes = valores(linhas[i])
+        datas = datas_de(partes[0])
         licoes.append({
             "data": partes[0], "projeto": partes[1],
             "aconteceu": " | ".join(partes[2:-1]), "cuidado": partes[-1],
-            "datas": datas_de(partes[0]), "arquivo": arquivo, "linha": i,
+            "datas": datas, "vezes": len(datas) + sum(map(int, VEZES.findall(partes[0]))),
+            "arquivo": arquivo, "linha": i,
         })
     return licoes
 
@@ -163,8 +199,8 @@ def rotulo(licao):
         data = cortar(licao["data"], 30)
     else:
         data = max(datas, key=lambda d: d[1])[0]
-        if len(datas) > 1:
-            data += " (%dx)" % len(datas)
+        if licao["vezes"] > 1:
+            data += " (%dx)" % licao["vezes"]
     return "[%s · %s]" % (data, licao["projeto"])
 
 
@@ -183,7 +219,8 @@ def padrao():
 
 
 def do_ambiente():
-    return [p for p in os.environ.get(VARIAVEL, "").split(os.pathsep) if p.strip()]
+    return [os.path.expanduser(p)
+            for p in os.environ.get(VARIAVEL, "").split(os.pathsep) if p.strip()]
 
 
 def e_da_skill(caminho):
@@ -211,6 +248,18 @@ def arquivos_do_usuario(passados):
     return [padrao()] if os.path.isfile(padrao()) else []
 
 
+def decodificar(dados, caminho):
+    """Texto para leitura: UTF-8, UTF-16 com BOM ou, no resto, cp1252 com aviso."""
+    if dados.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return dados.decode("utf-16", errors="replace")
+    try:
+        return dados.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        print("Aviso: arquivo fora de UTF-8, lido como cp1252: %s" % caminho,
+              file=sys.stderr)
+        return dados.decode("cp1252", errors="replace")
+
+
 def ler(caminhos):
     """Lê os arquivos (sem repetir) e devolve (lições, total de caracteres)."""
     licoes, caracteres, vistos = [], 0, set()
@@ -219,8 +268,8 @@ def ler(caminhos):
         if chave in vistos:
             continue
         vistos.add(chave)
-        with open(caminho, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
-            texto = f.read()
+        with open(caminho, "rb") as f:
+            texto = decodificar(f.read(), caminho)
         caracteres += len(texto)
         licoes.extend(extrair(texto, caminho))
     return licoes, caracteres
@@ -240,7 +289,9 @@ def ler_bytes(caminho):
     try:
         dados.decode("utf-8")
     except UnicodeDecodeError:
-        raise Falha("O arquivo não está em UTF-8, nada foi gravado: %s" % caminho)
+        raise Falha("O arquivo não está em UTF-8, nada foi gravado: %s\n"
+                    "Salve-o como UTF-8 no seu editor (no Bloco de Notas: Salvar como, "
+                    "Codificação UTF-8) e tente de novo." % caminho)
     return dados
 
 
@@ -250,6 +301,10 @@ def gravar(caminho, dados):
         raise Falha("Este arquivo vem com a skill e não pode ser alterado. "
                     "Use um arquivo seu em --arquivo.")
     destino = os.path.realpath(caminho)
+    # Antes do temporário: copymode o deixaria somente leitura e sem apagar.
+    if os.path.exists(destino) and not os.stat(destino).st_mode & stat.S_IWRITE:
+        raise Falha("O arquivo está somente leitura, nada foi gravado: %s\n"
+                    "Libere a escrita e tente de novo." % caminho)
     pasta = os.path.dirname(destino)
     os.makedirs(pasta, exist_ok=True)
     descritor, temporario = tempfile.mkstemp(dir=pasta, prefix=".licoes-", suffix=".tmp")
@@ -277,18 +332,16 @@ def inserir(dados, nova):
     """Põe a linha no topo da primeira tabela de lições, sem mexer no resto."""
     fim_de_linha = b"\r\n" if b"\r\n" in dados else b"\n"
     linhas = dados.splitlines(True)
-    posicao, anterior, em_bloco = 0, "", False
-    for bruta in linhas:
-        posicao += len(bruta)
-        texto = bruta.decode("utf-8").lstrip("\ufeff").rstrip("\r\n")
-        if texto.lstrip().startswith(("```", "~~~")):
-            em_bloco = not em_bloco
-        if (not em_bloco and e_separador(texto) and len(celulas(texto)) >= 4
-                and len(celulas(anterior)) >= 4):
-            if bruta.endswith((b"\n", b"\r")):
-                return dados[:posicao] + nova + fim_de_linha + dados[posicao:]
-            return dados + fim_de_linha + nova
-        anterior = texto
+    _, separador, aberto = mapear(
+        [bruta.decode("utf-8").lstrip("\ufeff").rstrip("\r\n") for bruta in linhas])
+    if separador is not None:
+        posicao = sum(map(len, linhas[:separador + 1]))
+        if linhas[separador].endswith((b"\n", b"\r")):
+            return dados[:posicao] + nova + fim_de_linha + dados[posicao:]
+        return dados + fim_de_linha + nova
+    if aberto:  # uma tabela no fim ficaria dentro do bloco e nunca seria lida
+        raise Falha("O arquivo tem um bloco de código sem fechamento, nada foi gravado. "
+                    "Feche o bloco e tente de novo.")
     # Sem tabela: abre uma no fim do arquivo.
     if dados and not dados.endswith((b"\n", b"\r")):
         dados += fim_de_linha
@@ -336,7 +389,7 @@ def buscar(args):
     achados = ordenar(licoes, consulta)[:args.n]
     if args.json:
         itens = [dict({c: l[c] for c in ("data", "projeto", "aconteceu", "cuidado")},
-                      vezes=len(l["datas"]), arquivo=os.path.basename(l["arquivo"]),
+                      vezes=l["vezes"], arquivo=os.path.basename(l["arquivo"]),
                       pontos=round(p, 3))
                  for p, l in achados]
         saida = json.dumps(itens, ensure_ascii=False)
@@ -352,8 +405,11 @@ def buscar(args):
     linhas = []
     for _, licao in achados:
         if args.completa:
+            data = licao["data"]
+            if licao["datas"] and licao["vezes"] > len(licao["datas"]):
+                data += " (%dx)" % licao["vezes"]
             linhas.append("[%s · %s] %s\n    O que aconteceu: %s" % (
-                licao["data"], licao["projeto"], licao["cuidado"].replace("<br>", " "),
+                data, licao["projeto"], licao["cuidado"].replace("<br>", " "),
                 licao["aconteceu"].replace("<br>", " ")))
         else:
             linhas.append(resumo(licao))
@@ -373,6 +429,10 @@ def data_valida(texto):
         raise Falha("Data inválida: %s (use dd/mm/aaaa)." % texto, 2)
 
 
+def nega(texto):
+    return not NEGACOES.isdisjoint(re.findall(r"[a-z0-9]+", normalizar(texto)))
+
+
 def parecida(cuidado, licoes):
     """A lição com cuidado mais parecido, se passar do limite."""
     def limpar(texto):
@@ -382,6 +442,8 @@ def parecida(cuidado, licoes):
     comparador.set_seq2(limpar(cuidado))
     melhor, maior = None, 0.0
     for licao in licoes:
+        if nega(licao["cuidado"]) != nega(cuidado):
+            continue  # "rode" e "não rode" são lições opostas, não repetidas
         comparador.set_seq1(limpar(licao["cuidado"]))
         # As duas primeiras são tetos baratos da terceira.
         if (comparador.real_quick_ratio() >= SIMILARIDADE
@@ -396,6 +458,13 @@ def trecho_de(texto):
     """Pedaço do cuidado que dá para colar entre aspas em qualquer terminal."""
     pedacos = re.split(r'["`$\\|%!<>]+', texto)
     return max(pedacos, key=len).strip()[:60].strip()
+
+
+def comando_repetir(licao):
+    """Comando que funciona colado de qualquer pasta."""
+    return '%s "%s" repetir "%s" --arquivo "%s"' % (
+        "python" if os.name == "nt" else "python3", os.path.abspath(__file__),
+        trecho_de(licao["cuidado"]), os.path.abspath(licao["arquivo"]))
 
 
 def nova(args):
@@ -415,13 +484,12 @@ def nova(args):
     if not args.arquivo:
         consultar += [p for p in ambiente if os.path.isfile(p)]
     existentes = ler([p for p in consultar if not e_da_skill(p)])[0]
-    igual = parecida(args.cuidado, existentes)
+    igual = None if args.mesmo_assim else parecida(args.cuidado, existentes)
     if igual:
         print("Já existe uma lição muito parecida, nada foi gravado:")
         print(resumo(igual))
-        opcao = ' --arquivo "%s"' % igual["arquivo"] if args.arquivo else ""
-        print('Para contar a repetição: python licoes.py repetir "%s"%s'
-              % (trecho_de(igual["cuidado"]), opcao))
+        print("Para contar a repetição: %s" % comando_repetir(igual))
+        print("Se for outra lição, rode o mesmo nova com --mesmo-assim.")
         return 1
     linha = "| %s |" % " | ".join([dia] + [escapar(c) for c in campos])
     if existe:
@@ -473,7 +541,8 @@ def repetir(args):
     linhas[licao["linha"]] = (bom + bruta).encode("utf-8")
     gravar(licao["arquivo"], b"\n".join(linhas))
     licao["datas"] = licao["datas"] + datas_de(dia)
-    print("Data %s acrescentada (agora %d):" % (dia, len(licao["datas"])))
+    licao["vezes"] += 1
+    print("Data %s acrescentada (agora %d):" % (dia, licao["vezes"]))
     print(resumo(licao))
     return 0
 
@@ -481,14 +550,16 @@ def repetir(args):
 def promover(args):
     if args.minimo < 1:
         raise Falha("--minimo precisa ser 1 ou mais.", 2)
-    licoes = [l for l in tudo(args)[0] if len(l["datas"]) >= args.minimo]
-    licoes.sort(key=lambda l: (-len(l["datas"]), -recente(l)))
+    # Só as da pessoa: as que vêm com a skill já são regra dela.
+    proprios = [p for p in arquivos_do_usuario(args.arquivo) if not e_da_skill(p)]
+    licoes = [l for l in ler(proprios)[0] if l["vezes"] >= args.minimo]
+    licoes.sort(key=lambda l: (-l["vezes"], -recente(l)))
     if not licoes:
-        print("Nenhuma lição com %d datas ou mais." % args.minimo)
+        print("Nenhuma lição com %d vezes ou mais." % args.minimo)
         return 0
     for licao in licoes:
         print(resumo(licao))
-    print("%d candidatas a virar regra fixa (%d datas ou mais)."
+    print("%d candidatas a virar regra fixa (%d vezes ou mais)."
           % (len(licoes), args.minimo))
     return 0
 
@@ -543,13 +614,15 @@ def montar():
     p.add_argument("--aconteceu", required=True)
     p.add_argument("--cuidado", required=True)
     p.add_argument("--data", help="dd/mm/aaaa (padrão: hoje)")
+    p.add_argument("--mesmo-assim", action="store_true",
+                   help="grava mesmo havendo uma lição parecida")
 
     p = comando("repetir", repetir, "conta mais uma ocorrência de uma lição")
     p.add_argument("trecho", help="trecho que só essa lição tem")
     p.add_argument("--data", help="dd/mm/aaaa (padrão: hoje)")
 
     p = comando("promover", promover, "lista candidatas a regra fixa")
-    p.add_argument("--minimo", type=int, default=3, help="datas (padrão 3)")
+    p.add_argument("--minimo", type=int, default=3, help="vezes (padrão 3)")
     return principal
 
 
@@ -562,6 +635,8 @@ def main(argv=None):
     if not args.comando:
         principal.print_help(sys.stderr)
         return 2
+    if args.arquivo:
+        args.arquivo = [os.path.expanduser(p) for p in args.arquivo]
     try:
         return args.funcao(args)
     except Falha as erro:

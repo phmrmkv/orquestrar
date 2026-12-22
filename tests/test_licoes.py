@@ -4,7 +4,9 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -267,6 +269,155 @@ class Promover(Base):
         self.assertNotIn("loja", saida)
         saida = self.rodar("promover", "--minimo", "4", "--arquivo", caminho)[1]
         self.assertIn("Nenhuma", saida)
+
+
+class Defeitos(Base):
+    """Um teste por defeito confirmado."""
+
+    OUTRA = ("| Modelo | Preço | Uso | Obs |\n|---|---|---|---|\n"
+             "| opus | caro | x | y |\n")
+
+    def test_tabela_alheia_nao_e_lida_nem_alterada(self):
+        caminho = self.criar(self.OUTRA + "\n" + CABECALHO)
+        self.assertEqual(self.lidas(caminho), [])
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertEqual(self.bytes_de(caminho).decode("utf-8"), self.OUTRA + "\n" + CABECALHO
+                         + "| 10/03/2026 | cli | Quebrou | Fixar a versão da ferramenta |\n")
+
+    def test_so_tabela_alheia_ganha_uma_de_licoes(self):
+        caminho = self.criar(self.OUTRA)
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertTrue(self.bytes_de(caminho).decode("utf-8").startswith(
+            self.OUTRA + "\n" + CABECALHO))
+        self.assertEqual([l["projeto"] for l in self.lidas(caminho)], ["cli"])
+
+    def test_cabecalho_vezes_e_data_sem_ligar_para_caixa(self):
+        for nome in ("Vezes", "DATA", "vezes"):
+            caminho = self.criar(CABECALHO.replace("Data", nome) + "| 2 vezes | p | a | c |\n")
+            self.assertEqual(len(self.lidas(caminho)), 1, nome)
+
+    def test_plural_de_termos_em_ingles_e_curtos(self):
+        for um, varios in (("token", "tokens"), ("plugin", "plugins"), ("login", "logins"),
+                           ("admin", "admins"), ("domain", "domains"), ("item", "itens"),
+                           ("bom", "bons"), ("fim", "fins")):
+            self.assertEqual(licoes.termos(um), licoes.termos(varios), varios)
+
+    def test_contagem_em_vezes(self):
+        caminho = self.criar(CABECALHO.replace("Data", "Vezes")
+                             + "| 17 vezes | p | a | fila cheia |\n"
+                             + "| 1 vez | q | a | outra coisa |\n")
+        dados = json.loads(self.rodar("buscar", "fila", "--json", "--arquivo", caminho)[1])
+        self.assertEqual(dados["licoes"][0]["vezes"], 17)
+        self.assertIn("[17 vezes · p]", self.rodar("buscar", "fila", "--arquivo", caminho)[1])
+        saida = self.rodar("promover", "--arquivo", caminho)[1]
+        self.assertIn("17 vezes", saida)
+        self.assertNotIn("1 vez ·", saida)
+        saida = self.rodar("repetir", "fila cheia", "--data", "11/03/2026",
+                           "--arquivo", caminho)[1]
+        self.assertIn("agora 18", saida)
+        self.assertIn("(18x)", saida)
+        self.assertEqual(self.lidas(caminho)[0]["vezes"], 18)
+
+    def test_promover_ignora_as_gerais(self):
+        self.criar(CABECALHO + "| 01/01/2026, 02/01/2026, 03/01/2026 | g | a | geral |\n",
+                   self.gerais)
+        self.assertIn("Nenhuma", self.rodar("promover")[1])
+
+    def test_negacao_nao_e_duplicata(self):
+        base = "Rode os testes no Windows antes de publicar"
+        caminho = self.criar(CABECALHO + "| 01/01/2026 | p | a | %s |\n" % base)
+        self.assertEqual(self.nova(caminho, "Não " + base.lower())[0], 0)
+        self.assertEqual(len(self.lidas(caminho)), 2)
+
+    def test_mesmo_assim_grava_a_parecida(self):
+        caminho = self.criar()
+        cuidado = "Dar uma worktree para cada frente"
+        self.assertIn("--mesmo-assim", self.nova(caminho, cuidado)[1])
+        self.assertEqual(self.nova(caminho, cuidado, "--mesmo-assim")[0], 0)
+        self.assertEqual(len(self.lidas(caminho)), 4)
+
+    def test_bloco_de_codigo_e_ignorado(self):
+        for abre, fecha in (("```", "```"), ("~~~", "~~~~"), ("````md", "````")):
+            exemplo = (abre + "\n" + CABECALHO + "```\n"  * (abre[:4] == "````")
+                       + "| 01/01/2026 | ex | x | exemplo do formato |\n" + fecha + "\n")
+            caminho = self.criar(exemplo + "\n" + CABECALHO)
+            self.assertEqual(self.lidas(caminho), [], abre)
+            self.assertEqual(self.rodar("repetir", "exemplo do formato",
+                                        "--arquivo", caminho)[0], 1, abre)
+            self.assertEqual(self.nova(caminho, "exemplo do formato")[0], 0, abre)
+            self.assertTrue(self.bytes_de(caminho).startswith(exemplo.encode("utf-8")))
+
+    def test_cerca_na_mesma_linha_nao_e_bloco(self):
+        for linha in ("```git status``` antes de tudo.", "~~~x~~~"):
+            caminho = self.criar(linha + "\n\n" + CABECALHO)
+            self.nova(caminho, "primeiro cuidado")
+            self.nova(caminho, "algo bem diferente")
+            self.assertEqual(self.bytes_de(caminho).count(b"| Data |"), 1, linha)
+            self.assertEqual(len(self.lidas(caminho)), 2, linha)
+
+    def test_bloco_sem_fechamento_nao_grava(self):
+        caminho = self.criar("```\nsem fim\n")
+        codigo, _, erro = self.nova(caminho)
+        self.assertEqual(codigo, 1)
+        self.assertIn("sem fechamento", erro)
+        self.assertEqual(self.bytes_de(caminho), b"```\nsem fim\n")
+
+    def test_til_no_ambiente_e_no_arquivo(self):
+        antes = os.getcwd()
+        os.chdir(self.pasta)
+        self.addCleanup(os.chdir, antes)
+        os.environ["ORQUESTRAR_LICOES"] = "~/minhas.md"
+        self.assertEqual(self.rodar("nova", "--projeto", "p", "--aconteceu", "a",
+                                    "--cuidado", "c")[0], 0)
+        caminho = os.path.join(self.casa, "minhas.md")
+        self.assertTrue(os.path.isfile(caminho))
+        self.assertFalse(os.path.exists(os.path.join(self.pasta, "~")))
+        os.environ["ORQUESTRAR_LICOES"] = ""
+        self.assertEqual(self.nova("~/minhas.md", "bem diferente")[0], 0)
+        self.assertEqual(len(self.lidas(caminho)), 2)
+
+    def test_somente_leitura_sem_temporario(self):
+        caminho = self.criar()
+        os.chmod(caminho, stat.S_IREAD)
+        self.addCleanup(os.chmod, caminho, stat.S_IREAD | stat.S_IWRITE)
+        codigo, _, erro = self.nova(caminho)
+        self.assertEqual(codigo, 1)
+        self.assertIn("somente leitura", erro)
+        self.assertNotIn(".tmp", erro)
+        self.assertEqual(os.listdir(self.pasta), ["minhas lições.md"])
+        self.assertEqual(self.bytes_de(caminho), BASE.encode("utf-8"))
+
+    def test_leitura_em_utf16_e_cp1252(self):
+        texto = CABECALHO + "| 01/01/2026 | p | a | conferir publicação |\n"
+        for codificacao, avisa in (("utf-16", False), ("cp1252", True)):
+            caminho = self.criar(texto.encode(codificacao))
+            codigo, saida, erro = self.rodar("buscar", "publicação", "--arquivo", caminho)
+            self.assertEqual(codigo, 0)
+            self.assertIn("conferir publicação", saida, codificacao)
+            self.assertEqual("cp1252" in erro, avisa, erro)
+            codigo, _, erro = self.nova(caminho, "outra")
+            self.assertEqual(codigo, 1)
+            self.assertIn("Salve-o como UTF-8", erro)
+            self.assertEqual(self.bytes_de(caminho), texto.encode(codificacao))
+
+    def test_comando_sugerido_roda_de_outra_pasta(self):
+        caminho = self.criar()
+        saida = self.nova(caminho, "Dar uma worktree para cada frente")[1]
+        comando = saida.split("repetição: ")[1].splitlines()[0]
+        interprete = "python" if os.name == "nt" else "python3"
+        self.assertTrue(comando.startswith('%s "%s" repetir "' % (
+            interprete, os.path.abspath(licoes.__file__))), comando)
+        partes = [p.strip('"') for p in re.findall(r'"[^"]*"|\S+', comando)]
+        feito = subprocess.run(
+            [sys.executable] + partes[1:], cwd=self.casa_existente(),
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(feito.returncode, 0, feito.stderr)
+        self.assertIn(b"(4x)", feito.stdout)
+
+    def casa_existente(self):
+        os.makedirs(self.casa, exist_ok=True)
+        return self.casa
 
 
 class Console(Base):
