@@ -405,15 +405,24 @@ class Defeitos(Base):
         saida = self.nova(caminho, "Dar uma worktree para cada frente")[1]
         comando = saida.split("repetição: ")[1].splitlines()[0]
         interprete = "python" if os.name == "nt" else "python3"
-        self.assertTrue(comando.startswith('%s "%s" repetir "' % (
+        self.assertTrue(comando.startswith("%s '%s' repetir '" % (
             interprete, os.path.abspath(licoes.__file__))), comando)
-        partes = [p.strip('"') for p in re.findall(r'"[^"]*"|\S+', comando)]
+        partes = [p.strip("'") for p in re.findall(r"'[^']*'|\S+", comando)]
         feito = subprocess.run(
             [sys.executable] + partes[1:], cwd=self.casa_existente(),
             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(feito.returncode, 0, feito.stderr)
         self.assertIn(b"(4x)", feito.stdout)
+
+    def test_texto_de_fora_nao_vira_comando(self):
+        self.assertEqual(licoes.entre_aspas("$(x) `y`"), "'$(x) `y`'")
+        self.assertEqual(licoes.entre_aspas("d'água"),
+                         "'d''água'" if os.name == "nt" else "'d'\\''água'")
+        caminho = self.criar(CABECALHO + "| 01/01/2026 | p | x | \x1b[31mpublicação\x07 |\n")
+        saida = self.rodar("buscar", "publicação", "--arquivo", caminho)[1]
+        self.assertIn("publicação", saida)
+        self.assertNotRegex(saida, "[\x07\x1b]")
 
     def casa_existente(self):
         os.makedirs(self.casa, exist_ok=True)

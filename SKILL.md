@@ -16,7 +16,7 @@ Faça na mesma mensagem, com chamadas em paralelo, junto com a primeira olhada n
 
 1. **Perfil:** `~/.claude/orquestrar/perfil.md`, se existir. Traz as regras de quem usa (modelos liberados, teto de agentes, onde ficam as lições, o que pode sem perguntar) e vence esta skill onde as duas divergirem.
 2. **Retomada:** `.orquestracao/*/diario.md` no projeto, se existir. Frente aberta ali pode já ter entregado: olhe antes de disparar outra.
-3. **Lições:** `python "${CLAUDE_SKILL_DIR}/scripts/licoes.py" buscar "<tecnologia, tipo de trabalho, risco>"`. Cada uma que se aplica vira uma linha em CUIDADOS.
+3. **Lições:** `python "${CLAUDE_SKILL_DIR}/scripts/licoes.py" buscar '<tecnologia, tipo de trabalho, risco>'`. Cada uma que se aplica vira uma linha em CUIDADOS.
 
 Coordenar pede o modelo mais forte disponível. Se a sessão estiver num modelo menor, diga isso em uma linha e siga.
 
@@ -140,7 +140,7 @@ Relate ao usuário, nesta ordem:
 3. O que estava diferente do que ele disse, e as decisões que você tomou sem perguntar.
 4. Frentes refeitas e o motivo. Com 3 ou mais frentes, também o custo: `python "${CLAUDE_SKILL_DIR}/scripts/custo.py" --desde <AAAA-MM-DDTHH:MM em que o diário abriu>`.
 
-Houve `refazer`, ou você pegou um erro na conferência? Registre a lição, escrita para servir a outro projeto: `python "${CLAUDE_SKILL_DIR}/scripts/licoes.py" nova --projeto "..." --aconteceu "..." --cuidado "..."`. Feche o diário e encerre os processos abertos.
+Houve `refazer`, ou você pegou um erro na conferência? Registre a lição, escrita para servir a outro projeto: `python "${CLAUDE_SKILL_DIR}/scripts/licoes.py" nova --projeto '...' --aconteceu '...' --cuidado '...'` (aspas simples, para o shell não executar nada do texto). Feche o diário e encerre os processos abertos.
 
 ## Mantenha a sua conversa curta
 

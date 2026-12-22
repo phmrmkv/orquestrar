@@ -120,6 +120,7 @@ class EmMassa(unittest.TestCase):
     def test_area_e_relatorio_do_item_vencem_o_briefing_do_piloto(self):
         pedido = massa([{"id": "menu", "arquivos": ["src/menu.css"]}],
                        briefing=BRIEFING + "\nPode editar: src/botao.css. Detalhe em frente-1.md")["chamadas"][0]["pedido"]
+        self.assertTrue(pedido.startswith(BRIEFING), "o executor precisa receber o briefing inteiro")
         for trecho in ("só a lista \"arquivos\"", "mesmo que o briefing cite outro arquivo",
                        "não grave arquivo"):
             self.assertIn(trecho, pedido)
@@ -190,6 +191,11 @@ class EmMassa(unittest.TestCase):
         self.assertTrue(chamadas[0]["pedido"].startswith("Antes de tudo, leia e siga /x/agents/frente.md."))
         self.assertNotIn("agentType", chamadas[0])
 
+    def test_com_plugin_usa_o_agente_pedido(self):
+        chamada = massa(["a"], agente="orquestrar:frente")["chamadas"][0]
+        self.assertEqual(chamada["agentType"], "orquestrar:frente")
+        self.assertNotIn("Antes de tudo", chamada["pedido"])
+
     def test_recusas(self):
         bom = {"itens": ["a"], "briefing": BRIEFING, "agente": "x"}
         for troca, trecho in (
@@ -228,6 +234,9 @@ class Auditoria(unittest.TestCase):
         self.assertEqual(ret["dimensoesSemResposta"], ["z"])
         self.assertEqual((ret["foraDoLimite"], ret["naoOlhado"]), (2, ["x: pasta legado"]))
         self.assertTrue(r["avisos"], "corte não pode ser calado")
+        conferir = [c for c in r["chamadas"] if c["label"] == "derrubar: x"][0]["pedido"]
+        for achado in achados:  # quem tenta derrubar precisa ver cada achado
+            self.assertIn(achado["titulo"], conferir)
 
     def test_pede_caso_e_prova_curtos(self):
         fonte = ler("workflows", "auditoria.js")

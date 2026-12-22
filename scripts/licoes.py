@@ -86,6 +86,10 @@ def termos(texto):
             if p not in VAZIAS]
 
 
+# Texto de arquivo não pode mandar no terminal (cor, limpar a tela, título).
+CONTROLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
 def cortar(linha, limite=CORTE):
     return linha if len(linha) <= limite else linha[:limite - 3].rstrip() + "..."
 
@@ -205,7 +209,8 @@ def rotulo(licao):
 
 
 def resumo(licao):
-    return cortar("%s %s" % (rotulo(licao), licao["cuidado"].replace("<br>", " ")))
+    texto = "%s %s" % (rotulo(licao), licao["cuidado"].replace("<br>", " "))
+    return cortar(CONTROLE.sub("", texto))
 
 
 def recente(licao):
@@ -460,11 +465,16 @@ def trecho_de(texto):
     return max(pedacos, key=len).strip()[:60].strip()
 
 
+def entre_aspas(texto):
+    """Aspas simples: nem bash nem PowerShell executam o que está dentro."""
+    return "'%s'" % CONTROLE.sub("", texto).replace("'", "''" if os.name == "nt" else "'\\''")
+
+
 def comando_repetir(licao):
     """Comando que funciona colado de qualquer pasta."""
-    return '%s "%s" repetir "%s" --arquivo "%s"' % (
-        "python" if os.name == "nt" else "python3", os.path.abspath(__file__),
-        trecho_de(licao["cuidado"]), os.path.abspath(licao["arquivo"]))
+    return "%s %s repetir %s --arquivo %s" % (
+        "python" if os.name == "nt" else "python3", entre_aspas(os.path.abspath(__file__)),
+        entre_aspas(trecho_de(licao["cuidado"])), entre_aspas(os.path.abspath(licao["arquivo"])))
 
 
 def nova(args):

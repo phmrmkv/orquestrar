@@ -332,8 +332,10 @@ def tabela(dados):
                  "leitura cache", "saída", "peso", "duração")
 
     def celulas(linha, nome):
+        # Sem os códigos que mandam no terminal: o nome vem do transcript.
+        nome, modelo = (re.sub(r"[\x00-\x1f\x7f-\x9f]", "", t) for t in (nome, linha.get("modelo", "")))
         nome = nome if len(nome) <= 48 else nome[:45] + "..."
-        return [nome, linha.get("modelo", ""), milhar(linha["respostas"]),
+        return [nome, modelo, milhar(linha["respostas"]),
                 milhar(linha["entrada"]), milhar(linha["escrita_cache"]),
                 milhar(linha["leitura_cache"]), milhar(linha["saida"]),
                 milhar(linha["peso"]), tempo(linha.get("duracao_s"))]

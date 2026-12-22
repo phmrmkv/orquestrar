@@ -233,6 +233,11 @@ class ConfereBriefing(unittest.TestCase):
         self.assertEqual(self.citados(entrada), ["agents/frente.md"])
         self.assertIn("agents/revisor.md", self.rodar(entrada))
 
+    def test_variacoes_do_titulo_do_criterio(self):
+        for titulo in ("Critérios de aceite", "CRITÉRIOS DE ACEITAÇÃO", "critério de aceitação"):
+            secoes = [(titulo if t.startswith("CRIT") else t, v) for t, v in SECOES]
+            self.assertIsNone(self.rodar(evento(briefing(secoes))), titulo)
+
     def test_qualquer_papel_vale_como_contrato(self):
         for caminho in ("/x/agents/leitor.md", r"C:\skills\orquestrar\agents\revisor.md"):
             prompt = "Leia e siga %s.\n\n%s" % (caminho, briefing(contrato=False))

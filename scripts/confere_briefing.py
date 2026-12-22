@@ -34,7 +34,7 @@ ITENS = (
      "o que a frente não sabe: decisões tomadas, fatos conferidos e o porquê."),
     ("area", "ÁREA",
      "os arquivos ou pastas em que a frente pode mexer."),
-    ("criterios? de aceite", "CRITÉRIO DE ACEITE",
+    ("criterios? de aceit(?:e|acao)", "CRITÉRIO DE ACEITE",
      "as provas verificáveis de que ficou pronto."),
     ("relatorio", "RELATÓRIO",
      "o formato e o tamanho máximo da resposta."),

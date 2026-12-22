@@ -56,6 +56,13 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
+    def test_nome_do_modelo_nao_manda_no_terminal(self):
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [resposta("a", modelo="claude-\x1b[31mx")])
+        r = self.rodar("--sessao", os.path.join(self.projeto(), "s1.jsonl"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[31mx", r.stdout)
+        self.assertNotIn("\x1b", r.stdout)
+
     def test_usage_repetido_conta_uma_vez_com_o_maior_valor(self):
         gravar(os.path.join(self.projeto(), "s1.jsonl"), [
             resposta("m1", saida=3, entrada=10),
