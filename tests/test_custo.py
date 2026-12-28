@@ -141,6 +141,32 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(texto.returncode, 0, texto.stderr)
         self.assertIn("3 linhas sem identificador", texto.stdout)
 
+    def test_aviso_de_parciais_ambiguas(self):
+        caminho = os.path.join(self.projeto(), "s1.jsonl")
+
+        def grupo(i):
+            return [dict(resposta(None, saida=3), uuid="u" + i),
+                    dict(resposta(None, saida=5), requestId="r" + i),
+                    dict(resposta(None, saida=4), uuid="u" + i, requestId="r" + i),
+                    dict(resposta("a" + i, saida=8), uuid="u" + i),
+                    dict(resposta("b" + i, saida=10), requestId="r" + i)]
+
+        a = grupo("1")
+        for linhas, valor, quantidade in [
+                (a, 23, 1), (a[:2] + a[3:], 18, 0), (a[:-1], 8, 0),
+                (a + a[3:], 23, 1), (a + grupo("2"), 46, 2), (a[:3], 5, 0)]:
+            with self.subTest(valor=valor, quantidade=quantidade):
+                gravar(caminho, linhas)
+                dados = self.dados("--sessao", "s1")
+                self.assertEqual(dados["total"]["saida"], valor)
+                self.assertEqual(dados["grupos_ambiguos"], quantidade)
+                texto = self.rodar("--sessao", "s1")
+                self.assertEqual(texto.returncode, 0, texto.stderr)
+                self.assertEqual("mais de uma resposta" in texto.stdout, quantidade > 0)
+                if quantidade:
+                    aviso = "1 grupo de registros" if quantidade == 1 else "2 grupos de registros"
+                    self.assertIn(aviso, texto.stdout)
+
     def test_ambiguidade_em_outro_arquivo(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [dict(resposta(mid, saida=n), requestId="r1")

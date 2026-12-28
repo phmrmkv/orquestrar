@@ -330,9 +330,13 @@ def _agrupar_parciais(donos, refs_parciais):
 
 def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
     # Só depois de ler todos os arquivos sabemos se as referências concordam.
+    ambiguos = 0
     for referencia, grupo in _agrupar_parciais(donos, refs_parciais).items():
         ids = {mid for ref in grupo for mid in ids_por_referencia.get(ref, ())}
-        if len(ids) != 1:
+        if len(ids) > 1:
+            ambiguos += 1
+            continue
+        if not ids:
             continue
         mid, = ids
         ordem_ref, parciais = donos[referencia]
@@ -345,6 +349,7 @@ def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
             parciais[mid] = resposta
         else:
             finais[mid] = resposta
+    return ambiguos
 
 
 def analisar(caminho, desde=None):
@@ -375,7 +380,7 @@ def analisar(caminho, desde=None):
         if novas:
             por_agente.append((agente, novas, duracao))
 
-    _conciliar_referencias(donos, *referencias)
+    ambiguos = _conciliar_referencias(donos, *referencias)
     coordenador = somar(respostas_coord.values(), duracao_coord)
     coordenador.update(frente="coordenador", id=None)
     frentes = []
@@ -399,6 +404,7 @@ def analisar(caminho, desde=None):
         "total": total,
         "parte_coordenador_pct": parte,
         "linhas_quebradas": quebradas[0],
+        "grupos_ambiguos": ambiguos,
         "linhas_sem_identificador": sum(isinstance(k, tuple) and k[0] == "linha" for k in donos),
         "formula": FORMULA,
     }
@@ -447,6 +453,11 @@ def tabela(dados):
     saida.append("Fórmula: %s." % FORMULA)
     saida.append(AVISO)
     saida.append("Duração: da primeira à última linha do transcript, com as esperas.")
+    ambiguos = dados["grupos_ambiguos"]
+    if ambiguos:
+        quantidade = "1 grupo de registros" if ambiguos == 1 else "%d grupos de registros" % ambiguos
+        saida.append("A estimativa conta à parte %s com referências a mais de uma resposta. "
+                     "O total pode incluir uso em duplicidade." % quantidade)
     sem_id = dados["linhas_sem_identificador"]
     if sem_id:
         quantidade = "1 linha sem identificador" if sem_id == 1 else "%d linhas sem identificador" % sem_id
