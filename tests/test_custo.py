@@ -98,6 +98,25 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["coordenador"]["modelo"], "principal+extra")
         self.assertEqual(d["total"]["saida"], 7)
 
+    def test_metadados_invalidos_conservam_conselheiro_ao_conciliar(self):
+        for tardio in (True, False):
+            with self.subTest(tardio=tardio):
+                base = os.path.join(self.projeto(), "s1")
+                parcial = dict(resposta(None if tardio else "m", modelo="claude-principal"), requestId="r")
+                final = dict(resposta("m", modelo="claude-principal", saida=4), requestId="r")
+                for linha, modelo in ((parcial, "claude-extra"), (final, [1])):
+                    linha["message"]["usage"]["iterations"] = [
+                        {"type": "advisor_message", "model": modelo, "output_tokens": 3}]
+                if tardio:
+                    gravar(base + ".jsonl", [parcial, final])
+                else:
+                    gravar(base + ".jsonl", [final])
+                    gravar(os.path.join(base, "agent-a.jsonl"), [parcial])
+                d = self.dados("--sessao", "s1")
+                self.assertEqual(d["coordenador"]["modelo"], "principal+extra")
+                self.assertEqual(d["total"]["saida"], 7)
+                self.assertEqual(d["total"]["respostas"], 1)
+
     def test_metadados_invalidos_nao_interrompem_relatorio(self):
         base = os.path.join(self.projeto(), "s1")
         linha = resposta("m", modelo=["x"])

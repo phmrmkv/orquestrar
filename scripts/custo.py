@@ -244,7 +244,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
                 valores = _maiores(valores, numeros)
                 if anterior_extra != "?":
                     modelo_extra = modelo_extra or anterior_extra
-            extras[posicao] = (modelo_extra or modelo or "?", valores)
+            extras[posicao] = (modelo_extra or "?", valores)
         respostas[chave] = (modelo or "?", novo, extras)
     if referencias_da_sessao is None:
         _conciliar_referencias({chave: (0, respostas) for chave in respostas}, ids_por_referencia, refs_parciais)
@@ -264,7 +264,8 @@ def somar(respostas, duracao):
             for campo, valor in zip(CAMPOS, (entrada, escrita, escrita - e1h, e1h, leitura, saida)):
                 total[campo] += valor
         modelos[modelo] += 1
-        conselheiros.extend(m for m, _ in extras.values())
+        # Só use o modelo principal depois de conciliar todas as cópias.
+        conselheiros.extend(modelo if m == "?" else m for m, _ in extras.values())
     total["respostas"] = sum(modelos.values())
     nomes = [m for m, _ in modelos.most_common()]
     nomes += sorted(set(conselheiros) - set(nomes))
