@@ -217,7 +217,8 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
         elif referencias:
             # Cópias da mesma parcial podem trazer referências adicionais.
             refs_parciais.setdefault(referencias[0], set()).update(referencias)
-        chave = mid or (referencias[0] if referencias else None)
+        # Sem nenhuma referência, não há como ligar a linha a outra resposta.
+        chave = mid or (referencias[0] if referencias else ("linha", object()))
         extras = {}
         if chave in respostas:
             _, anterior, extras = respostas[chave]
@@ -398,6 +399,7 @@ def analisar(caminho, desde=None):
         "total": total,
         "parte_coordenador_pct": parte,
         "linhas_quebradas": quebradas[0],
+        "linhas_sem_identificador": sum(isinstance(k, tuple) and k[0] == "linha" for k in donos),
         "formula": FORMULA,
     }
 
@@ -445,6 +447,10 @@ def tabela(dados):
     saida.append("Fórmula: %s." % FORMULA)
     saida.append(AVISO)
     saida.append("Duração: da primeira à última linha do transcript, com as esperas.")
+    sem_id = dados["linhas_sem_identificador"]
+    if sem_id:
+        quantidade = "1 linha sem identificador" if sem_id == 1 else "%d linhas sem identificador" % sem_id
+        saida.append("A estimativa conta separadamente %s. Cópias podem inflar o total." % quantidade)
     if dados["linhas_quebradas"]:
         saida.append("Linhas inválidas ignoradas: %d." % dados["linhas_quebradas"])
     return "\n".join(saida)

@@ -124,6 +124,23 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(dados["frentes"], [])
         self.assertEqual(dados["coordenador"]["peso"], 47)
 
+    def test_linhas_sem_identificador_nao_se_fundem_entre_agentes(self):
+        base = os.path.join(self.projeto(), "s1")
+        sub = os.path.join(base, "subagents")
+        gravar(base + ".jsonl", [resposta(None, saida=1), resposta(None, entrada=12, saida=3)])
+        gravar(os.path.join(sub, "agent-a.jsonl"), [
+            resposta(None, entrada=7, saida=4), resposta("m", entrada=2, saida=5)])
+        gravar(os.path.join(sub, "agent-b.jsonl"), [resposta("m", entrada=8, saida=2)])
+        dados = self.dados("--sessao", "s1")
+        total = dados["total"]
+        self.assertEqual((total["respostas"], total["entrada"], total["saida"]), (4, 37, 13))
+        self.assertEqual(dados["coordenador"]["peso"], 42)
+        self.assertEqual([(f["id"], f["peso"]) for f in dados["frentes"]], [("a", 60)])
+        self.assertEqual(dados["linhas_sem_identificador"], 3)
+        texto = self.rodar("--sessao", "s1")
+        self.assertEqual(texto.returncode, 0, texto.stderr)
+        self.assertIn("3 linhas sem identificador", texto.stdout)
+
     def test_ambiguidade_em_outro_arquivo(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [dict(resposta(mid, saida=n), requestId="r1")
