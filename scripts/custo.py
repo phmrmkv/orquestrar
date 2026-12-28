@@ -230,16 +230,21 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
         chave = mid or (referencias[0] if referencias else ("linha", object()))
         extras = {}
         if chave in respostas:
-            _, anterior, extras = respostas[chave]
+            modelo_anterior, anterior, extras = respostas[chave]
+            modelo = modelo or modelo_anterior
             novo = _maiores(novo, anterior)
         iteracoes = uso.get("iterations")
         for posicao, item in enumerate(iteracoes if isinstance(iteracoes, list) else []):
             if not isinstance(item, dict) or item.get("type") not in FORA_DO_TOPO:
                 continue
             valores = _valores(item)
+            modelo_extra = _texto(item.get("model"))
             if posicao in extras:
-                valores = _maiores(valores, extras[posicao][1])
-            extras[posicao] = (_texto(item.get("model")) or modelo or "?", valores)
+                anterior_extra, numeros = extras[posicao]
+                valores = _maiores(valores, numeros)
+                if anterior_extra != "?":
+                    modelo_extra = modelo_extra or anterior_extra
+            extras[posicao] = (modelo_extra or modelo or "?", valores)
         respostas[chave] = (modelo or "?", novo, extras)
     if referencias_da_sessao is None:
         _conciliar_referencias({chave: (0, respostas) for chave in respostas}, ids_por_referencia, refs_parciais)

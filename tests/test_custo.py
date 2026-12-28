@@ -87,6 +87,17 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["total"]["saida"], 5)
         self.assertEqual(d["linhas_sem_identificador"], 1)
 
+    def test_metadados_invalidos_nao_apagam_modelos_anteriores(self):
+        inicial = resposta("m", modelo="claude-principal")
+        final = resposta("m", modelo={"x": 1}, saida=4)
+        for linha, modelo in ((inicial, "claude-extra"), (final, [1])):
+            linha["message"]["usage"]["iterations"] = [
+                {"type": "advisor_message", "model": modelo, "output_tokens": 3}]
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [inicial, final])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["coordenador"]["modelo"], "principal+extra")
+        self.assertEqual(d["total"]["saida"], 7)
+
     def test_metadados_invalidos_nao_interrompem_relatorio(self):
         base = os.path.join(self.projeto(), "s1")
         linha = resposta("m", modelo=["x"])
