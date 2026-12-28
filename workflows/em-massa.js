@@ -14,9 +14,10 @@ export const meta = {
 //   briefing   o briefing do piloto aprovado, com os mesmos títulos da seção 4 da skill
 //   agente     "orquestrar:frente" quando a skill está instalada como plugin; senão, passe contrato
 //   contrato   caminho completo de agents/frente.md
+//   pasta      pasta base absoluta para comparar caminhos (opcional)
 //   modelo, esforco, modeloConferencia, porLote (1 a 20): opcionais
 const {
-  itens, briefing, agente, contrato,
+  itens, briefing, agente, contrato, pasta,
   modelo = 'sonnet', esforco = 'medium', modeloConferencia = 'sonnet', porLote = 5,
 } = args || {}
 
@@ -89,30 +90,49 @@ const lista = itens.map((item, i) => {
 })
 
 // Dois agentes ao mesmo tempo no mesmo arquivo estragam o trabalho dos dois.
-// A raiz (drive, compartilhamento UNC ou /) limita até onde ".." pode subir.
-const pedacos = (caminho, base = { raiz: '', partes: [] }) => {
+// Uma raiz conhecida limita até onde ".." pode subir quando o caminho está ancorado.
+const pedacos = (caminho, base = { raiz: '', ancorado: false, partes: [] }) => {
   const normalizado = caminho.replace(/\\/g, '/').toLowerCase()
-  const prefixo = normalizado.match(/^(?:\/\/[^/]+\/+[^/]+|[a-z]:\/?|\/+)/)?.[0] ?? ''
+    .replace(/^\/\/\?\/(?=[a-z]:\/)/, '')
+    .replace(/^\/\/\?\/unc\//, '//')
+  const prefixo = normalizado.match(/^(?:\/\/(?![?.]\/)[^/]+\/+[^/]+|[a-z]:\/?|\/{3,}|\/(?!\/))/)?.[0] ?? ''
   const relativoAoDrive = /^[a-z]:$/.test(prefixo)
-  const raiz = /^\/+$/.test(prefixo)
-    ? (/^[a-z]:\/$/.test(base.raiz) ? base.raiz : '/')
-    : relativoAoDrive
-      ? (`${prefixo}/` === base.raiz ? base.raiz : `${prefixo}:rel`)
-      : prefixo.replace(/([^/])\/+/g, '$1/') || base.raiz
-  const partes = !prefixo || (relativoAoDrive && `${prefixo}/` === base.raiz) ? [...base.partes] : []
+  let { raiz, ancorado } = base
+  let partes = []
+  if (!prefixo || (relativoAoDrive && base.ancorado && `${prefixo}/` === base.raiz)) {
+    partes = [...base.partes]
+  } else if (relativoAoDrive) {
+    raiz = `${prefixo}/`
+    ancorado = false
+  } else {
+    // No Windows, uma barra inicial sem drive usa o drive da base, quando conhecido.
+    raiz = /^\/+$/.test(prefixo)
+      ? (/^[a-z]:\/$/.test(base.raiz) ? base.raiz : '/')
+      : prefixo.replace(/([^/])\/+/g, '$1/')
+    ancorado = true
+  }
   for (const p of normalizado.slice(prefixo.length).split('/')) {
     if (!p || p === '.') continue
     if (p !== '..') partes.push(p)
     else if (partes.length && partes.at(-1) !== '..') partes.pop()
-    else if (!raiz) partes.push(p)
+    else if (!ancorado) partes.push(p)
   }
-  return { raiz, partes }
+  return { raiz, ancorado, partes }
 }
-const base = pedacos(globalThis.process?.cwd?.() ?? '')
-// Igual ou pasta que contém, sempre dentro da mesma raiz.
-const contem = (a, b) => a.raiz === b.raiz
-  && a.partes.every((p, i) => p === b.partes[i])
-  && b.partes[a.partes.length] !== '..'
+const pastaBase = pasta === undefined ? globalThis.process?.cwd?.() ?? '' : pasta
+const base = pedacos(typeof pastaBase === 'string' ? pastaBase.trim() : '')
+if (pasta !== undefined && !base.ancorado) throw new Error('args.pasta precisa ser um caminho absoluto não vazio')
+
+const contemPartes = (a, b) => a.every((p, i) => p === b[i]) && b[a.length] !== '..'
+const conflitam = (a, b) => {
+  if (a.ancorado !== b.ancorado) {
+    const desancorado = a.ancorado ? b : a
+    // A pasta real pode estar em qualquer lugar dentro da raiz conhecida.
+    return !desancorado.raiz || a.raiz === b.raiz
+  }
+  if (a.raiz !== b.raiz) return !a.raiz || !b.raiz
+  return contemPartes(a.partes, b.partes) || contemPartes(b.partes, a.partes)
+}
 const ids = new Set()
 const vistos = []
 for (const { id, arquivos } of lista) {
@@ -120,7 +140,7 @@ for (const { id, arquivos } of lista) {
   ids.add(id)
   for (const arquivo of arquivos) {
     const caminho = pedacos(arquivo.trim(), base)
-    const outro = vistos.find(v => v.id !== id && (contem(v.caminho, caminho) || contem(caminho, v.caminho)))
+    const outro = vistos.find(v => v.id !== id && conflitam(v.caminho, caminho))
     if (outro) throw new Error(`"${arquivo}" aparece em dois itens (${outro.id} e ${id}). Junte os dois num item só.`)
     vistos.push({ id, caminho })
   }

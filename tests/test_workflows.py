@@ -43,6 +43,47 @@ def massa(itens, respostas=None, demoras=None, **troca):
     return rodar("em-massa.js", args, respostas, demoras)
 
 
+MASSA_LIMPO = r"""
+const fs = require('node:fs')
+const vm = require('node:vm')
+const fonte = fs.readFileSync(process.argv[1], 'utf8').replace(/^export const meta/m, 'const meta')
+const casos = JSON.parse(fs.readFileSync(0, 'utf8'))
+async function rodar(args) {
+  const chamadas = []
+  const contexto = {
+    args,
+    agent: async (_, { label }) => {
+      chamadas.push(label)
+      return label.startsWith('fazer:')
+        ? { estado: 'PRONTO', mudou: 'arquivo:1', prova: 'cumpre', divergencias: 'nada' }
+        : { vereditos: [] }
+    },
+    parallel: tarefas => Promise.all(tarefas.map(tarefa => tarefa())),
+    log() {},
+  }
+  try {
+    await vm.runInNewContext('(async () => {\n' + fonte + '\n})()', contexto)
+    return { chamadas }
+  } catch (erro) {
+    return { erro: erro.message, chamadas }
+  }
+}
+Promise.all(casos.map(rodar)).then(saidas => console.log(JSON.stringify(saidas)))
+"""
+
+
+def massa_sem_process(casos):
+    args = [dict({"itens": itens, "briefing": BRIEFING, "agente": "x"}, **opcoes)
+            for itens, opcoes in casos]
+    r = subprocess.run(
+        ["node", "--max-old-space-size=512", "-e", MASSA_LIMPO,
+         os.path.join(ROTEIROS, "em-massa.js")],
+        input=json.dumps(args), capture_output=True, encoding="utf-8", timeout=60)
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
+
+
 def ler(*partes):
     with open(os.path.join(AQUI, "..", *partes), encoding="utf-8") as f:
         return f.read()
@@ -132,6 +173,60 @@ class EmMassa(unittest.TestCase):
                                                 "Junte os dois num item só.")
                 self.assertEqual(r["chamadas"], [])
         self.assertNotIn("erro", massa(["src/a", os.path.join(pasta, "src", "ab.css")]))
+
+    def test_caminhos_no_sandbox_sem_process(self):
+        casos = (
+            ({}, "README.md", "C:/proj/README.md", True),
+            ({}, "src", "C:/proj/src/a.css", True),
+            ({}, ".", "C:/proj/x", True),
+            ({}, "x", "C:x", True),
+            ({}, "C:", "C:/x", True),
+            ({}, "C:../x", "C:x", False),
+            ({}, "C:x", "F:/x", False),
+            ({"pasta": "F:/proj/app"}, "C:", "C:/x", True),
+            ({"pasta": "F:/proj/app"}, "C:x", "x", False),
+            ({"pasta": "F:/proj/app"}, "C:../x", "C:x", False),
+            ({"pasta": "F:/proj/app"}, "F:../x", "F:/proj/x", True),
+            ({"pasta": "F:/proj/app"}, "x", "//?/F:/proj/app/x", True),
+            ({"pasta": "F:/proj/app"}, "x", "F:/outro/x", False),
+            ({"pasta": "/proj/app"}, "src", "/proj/app/src/a.css", True),
+            ({"pasta": "/proj/app"}, "src", "/outro/src/a.css", False),
+            ({"pasta": r"\\srv\share\app"}, "x", "//?/UNC/SRV/share/app/x", True),
+            ({"pasta": "//?/UNC/srv/share/app"}, "x", "//srv/outro/app/x", False),
+            ({"pasta": "//?/F:/proj/app"}, "x", "F:/proj/app/x", True),
+        )
+        entradas = [(opcoes, a, b, conflito) for opcoes, primeiro, segundo, conflito in casos
+                    for a, b in ((primeiro, segundo), (segundo, primeiro))]
+        saidas = massa_sem_process([([a, b], opcoes) for opcoes, a, b, _ in entradas])
+        self.assertEqual(len(saidas), len(entradas))
+        for (opcoes, a, b, conflito), resultado in zip(entradas, saidas):
+            with self.subTest(opcoes=opcoes, a=a, b=b):
+                if conflito:
+                    self.assertEqual(resultado, {
+                        "erro": f'"{b}" aparece em dois itens ({a} e {b}). Junte os dois num item só.',
+                        "chamadas": [],
+                    })
+                else:
+                    self.assertEqual(resultado["chamadas"], [f"fazer: {a}", f"fazer: {b}", "conferir: lote 1"])
+                    self.assertNotIn("erro", resultado)
+
+    def test_pasta_invalida_no_sandbox_e_recusada_antes_dos_agentes(self):
+        pastas = ("", "  ", ".", "proj/app", "C:", "C:proj", "//srv", "//?/F:", None, 7, [])
+        saidas = massa_sem_process([(["arquivo"], {"pasta": pasta}) for pasta in pastas])
+        self.assertEqual(len(saidas), len(pastas))
+        for pasta, resultado in zip(pastas, saidas):
+            with self.subTest(pasta=pasta):
+                self.assertEqual(resultado, {
+                    "erro": "args.pasta precisa ser um caminho absoluto não vazio",
+                    "chamadas": [],
+                })
+
+    def test_pasta_explicita_tem_precedencia_sobre_cwd(self):
+        pasta = os.path.join(os.getcwd(), "outra-pasta")
+        arquivo = os.path.join(pasta, "x")
+        r = massa(["x", arquivo], pasta=pasta)
+        self.assertIn("dois itens", r.get("erro", ""))
+        self.assertEqual(r["chamadas"], [])
 
     def test_briefing_segue_a_regra_do_gancho(self):
         so_titulos = " ".join(CAMPOS)
