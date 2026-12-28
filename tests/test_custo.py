@@ -475,6 +475,23 @@ class CustoTest(unittest.TestCase):
         with mock.patch.dict(os.environ, HOME=self.tmp, USERPROFILE=self.tmp):
             self.assertEqual(self.dados("--sessao", "~/sessões/s9.jsonl")["sessao"], "s9")
 
+    def test_data_local_antiga_nao_interrompe_o_relatorio(self):
+        antigo = dict(resposta("antigo"), timestamp="1900-01-01T00:00:00")
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [antigo, resposta("atual")])
+        self.assertEqual(self.dados("--sessao", "s1")["total"]["respostas"], 2)
+        filtrado = self.dados("--sessao", "s1", "--desde", "2020-01-01T00:00")
+        self.assertEqual(filtrado["total"]["respostas"], 1)
+
+    def test_instante_fora_da_faixa_do_sistema(self):
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        self.addCleanup(sys.path.remove, os.path.dirname(SCRIPT))
+        import custo
+        for erro in (OSError, OverflowError):
+            with self.subTest(erro=erro), mock.patch.object(custo, "datetime") as relogio:
+                relogio.fromisoformat.return_value.timestamp.side_effect = erro
+                self.assertIsNone(custo.instante("1900-01-01T00:00:00"))
+        self.assertEqual(custo.instante("1970-01-01T00:00:00Z"), 0)
+
     def test_desde_em_hora_local(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [resposta("m1", 0), resposta("m2", 30)])

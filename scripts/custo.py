@@ -148,7 +148,7 @@ def instante(texto):
         return None
     try:
         return datetime.fromisoformat(texto.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return None
 
 
