@@ -130,7 +130,7 @@ def achar_sessao(sessao=None):
 
 def linhas_json(caminho, quebradas):
     """Lê linha a linha; linha inválida é contada e ignorada."""
-    with open(caminho, encoding="utf-8", errors="replace") as arquivo:
+    with open(caminho, encoding="utf-8-sig", errors="replace") as arquivo:
         for linha in arquivo:
             if not linha.strip():
                 continue

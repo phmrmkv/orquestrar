@@ -266,6 +266,14 @@ class CustoTest(unittest.TestCase):
         self.assertTrue(linhas[ultima + 2].startswith("total"))
         self.assertIn("não é preço em dinheiro", texto.stdout)
 
+    def test_bom_inicial_nao_descarta_primeira_resposta(self):
+        caminho = os.path.join(self.tmp, "exportado.jsonl")
+        gravar(caminho, ["\ufeff" + json.dumps(resposta("m1")), resposta("m2"),
+                         "\ufeff" + json.dumps(resposta("m3"))])
+        d = self.dados("--sessao", caminho)
+        self.assertEqual(d["total"]["respostas"], 2)
+        self.assertEqual(d["linhas_quebradas"], 1)
+
     def test_linha_quebrada_e_ignorada(self):
         gravar(os.path.join(self.projeto(), "s1.jsonl"),
                [resposta("m1"), '{"type":"assistant","message":{', "[1, 2]", resposta("m2")])
