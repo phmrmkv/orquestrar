@@ -224,12 +224,6 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *,
         modelo = _texto(msg.get("model"))
         if not isinstance(uso, dict) or modelo == "<synthetic>":
             continue
-        if desde is not None and quando is None:
-            # Contamos linhas antes de juntar cópias da mesma resposta.
-            if sem_data is not None:
-                sem_data[0] += 1
-            continue
-        novo = _valores(uso, invalidas)
         # Uma referência provisória não é um message.id, mesmo que o texto coincida.
         mid = _identificador(msg.get("id"))
         referencias = [(campo, obj[campo]) for campo in ("requestId", "uuid")
@@ -240,6 +234,12 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *,
         elif referencias:
             # Cópias da mesma parcial podem trazer referências adicionais.
             refs_parciais.setdefault(referencias[0], set()).update(referencias)
+        if desde is not None and quando is None:
+            # Só os vínculos identificam cópias no recorte. O uso sem data fica fora.
+            if sem_data is not None:
+                sem_data[0] += 1
+            continue
+        novo = _valores(uso, invalidas)
         # Sem nenhuma referência, não há como ligar a linha a outra resposta.
         chave = mid or (referencias[0] if referencias else ("linha", object()))
         extras = {}
@@ -339,7 +339,10 @@ def _agrupar_parciais(donos, refs_parciais):
     # A primeira ocorrência continua dona do grupo, independentemente da busca.
     grupos = {}
     primeira = {}
-    for chave in refs_parciais:
+    # Vínculos sem data podem ligar grupos, mas só uma linha no recorte pode ser dona.
+    for chave in donos:
+        if chave not in refs_parciais:
+            continue
         if chave in primeira:
             destino = primeira[chave]
             _, anteriores = donos[destino]
@@ -369,6 +372,11 @@ def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
             continue
         mid, = ids
         ordem_ref, parciais = donos[referencia]
+        if mid not in donos:
+            # O ID só apareceu sem data. A primeira parcial datada passa a representá-lo.
+            parciais[mid] = parciais.pop(referencia)
+            donos[mid] = donos[referencia]
+            continue
         ordem_id, finais = donos[mid]
         resposta = _mesclar_respostas(finais[mid], parciais.pop(referencia))
         # Outra referência (uuid ou requestId) pode completar a mesma resposta.

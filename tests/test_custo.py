@@ -518,6 +518,43 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(completo["linhas_sem_data_ignoradas"], 0)
         self.assertNotIn(aviso, self.rodar("--sessao", "s1").stdout)
 
+    def test_desde_usa_so_vinculos_de_copias_sem_data(self):
+        base = os.path.join(self.projeto(), "s1")
+        parcial = dict(resposta(None, saida=5), requestId="r")
+        final = resposta("m", saida=100)
+        outra = dict(resposta(None, saida=10), uuid="u")
+        ponte = dict(resposta("m", modelo="ignorado", entrada=999, saida=999),
+                     timestamp=None, requestId="r")
+        por_uuid = dict(resposta("m", saida=888), timestamp="ontem", uuid="u")
+        sem_id = dict(resposta(None, saida=777), timestamp=None, requestId="r", uuid="u")
+        for antes, depois, saida, ignoradas in [
+                ([parcial], [final, ponte], 100, 1),
+                ([ponte, final], [parcial], 100, 1),
+                ([parcial, ponte], [outra, por_uuid], 10, 2),
+                ([sem_id, outra], [parcial], 10, 1)]:
+            with self.subTest(antes=antes, depois=depois):
+                gravar(base + ".jsonl", antes)
+                gravar(os.path.join(base, "subagents", "agent-a.jsonl"), depois)
+                d = self.dados("--sessao", "s1", "--desde", "2030-01-01T00:00")
+                self.assertEqual(d["linhas_sem_data_ignoradas"], ignoradas)
+                self.assertEqual(d["total"]["respostas"], 1)
+                self.assertEqual(d["total"]["saida"], saida)
+                self.assertEqual(d["total"]["entrada"], 10)
+                self.assertEqual(d["frentes"], [])
+                self.assertEqual(d["coordenador"]["modelo"], "opus-x")
+
+    def test_desde_mantem_ambiguidade_sem_criar_resposta_sem_data(self):
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [
+            dict(resposta(None, saida=3), requestId="r"),
+            dict(resposta("m", saida=7), requestId="r"),
+            dict(resposta("n", saida=99), requestId="r", timestamp=None),
+        ])
+        d = self.dados("--sessao", "s1", "--desde", "2030-01-01T00:00")
+        self.assertEqual(d["grupos_ambiguos"], 1)
+        self.assertEqual(d["total"]["respostas"], 2)
+        self.assertEqual(d["total"]["saida"], 10)
+        self.assertEqual(d["linhas_sem_data_ignoradas"], 1)
+
     def test_desde_em_hora_local(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [resposta("m1", 0), resposta("m2", 30)])
