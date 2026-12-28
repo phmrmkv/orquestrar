@@ -293,6 +293,41 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(total["respostas"], 2)
         self.assertEqual(total["saida"], 5)
 
+    def test_contagens_invalidas_nao_contaminam_json_ou_tabela(self):
+        for valor in ("true", "-2", "1.25", "1e309", "NaN", "9" * 401, str(2**53)):
+            with self.subTest(valor=valor[:12]):
+                linha = json.dumps(resposta("m", entrada="trocar", saida=2))
+                gravar(os.path.join(self.projeto(), "s1.jsonl"), [linha.replace('"trocar"', valor)])
+                d = self.dados("--sessao", "s1")
+                self.assertEqual(d["total"]["peso"], 10)
+                self.assertEqual(d["contagens_invalidas"], 1)
+                self.assertEqual(d["linhas_quebradas"], 0)
+                tabela = self.rodar("--sessao", "s1")
+                self.assertEqual(tabela.returncode, 0, tabela.stderr)
+                self.assertIn("Contagens de tokens inválidas ignoradas: 1", tabela.stdout)
+
+    def test_contagens_preservam_maximos_e_campos_validos(self):
+        base = os.path.join(self.projeto(), "s1")
+        gravar(base + ".jsonl", [resposta("m", entrada=12.0, saida=2)])
+        linha = resposta("m", entrada=False, saida=4)
+        uso = linha["message"]["usage"]
+        uso["cache_creation"]["ephemeral_1h_input_tokens"] = -1
+        uso["iterations"] = [{"type": "advisor_message", "input_tokens": 1.5, "output_tokens": 3}]
+        gravar(os.path.join(base, "agent-a.jsonl"), [linha])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["respostas"], 1)
+        self.assertEqual(d["total"]["entrada"], 12)
+        self.assertEqual(d["total"]["saida"], 7)
+        self.assertEqual(d["total"]["peso"], 47)
+        self.assertEqual(d["contagens_invalidas"], 3)
+
+    def test_contagens_opcionais_ausentes_nao_geram_aviso(self):
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [resposta("m", entrada=2**53 - 1, detalhe=False)])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["entrada"], 2**53 - 1)
+        self.assertEqual(d["contagens_invalidas"], 0)
+        self.assertNotIn("Contagens de tokens inválidas", self.rodar("--sessao", "s1").stdout)
+
     def test_usage_repetido_conta_uma_vez_com_o_maior_valor(self):
         gravar(os.path.join(self.projeto(), "s1.jsonl"), [
             resposta("m1", saida=3, entrada=10),

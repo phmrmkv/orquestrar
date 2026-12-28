@@ -161,31 +161,39 @@ def _texto(valor):
     return valor if isinstance(valor, str) and valor else None
 
 
-def _numero(valor):
-    return valor if isinstance(valor, (int, float)) else 0
+def _numero(valor, invalidas):
+    if valor is None:
+        return 0
+    # Inteiros interoperáveis em JSON (RFC 8259, seção 6), sem aceitar booleanos.
+    if type(valor) is int or (isinstance(valor, float) and valor.is_integer()):
+        if 0 <= valor <= 2**53 - 1:
+            return int(valor)
+    if invalidas is not None:
+        invalidas[0] += 1
+    return 0
 
 
 # Tipos de usage.iterations que a API cobra fora do total do topo.
 FORA_DO_TOPO = ("advisor_message", "compaction")
 
 
-def _valores(uso):
+def _valores(uso, invalidas):
     """Os números de um bloco de usage, na ordem de CAMPOS."""
     detalhe = uso.get("cache_creation")
     detalhe = detalhe if isinstance(detalhe, dict) else {}
-    return [_numero(uso.get("input_tokens")),
-            _numero(uso.get("cache_creation_input_tokens")),
-            _numero(detalhe.get("ephemeral_5m_input_tokens")),
-            _numero(detalhe.get("ephemeral_1h_input_tokens")),
-            _numero(uso.get("cache_read_input_tokens")),
-            _numero(uso.get("output_tokens"))]
+    return [_numero(uso.get("input_tokens"), invalidas),
+            _numero(uso.get("cache_creation_input_tokens"), invalidas),
+            _numero(detalhe.get("ephemeral_5m_input_tokens"), invalidas),
+            _numero(detalhe.get("ephemeral_1h_input_tokens"), invalidas),
+            _numero(uso.get("cache_read_input_tokens"), invalidas),
+            _numero(uso.get("output_tokens"), invalidas)]
 
 
 def _maiores(a, b):
     return [max(x, y) for x, y in zip(a, b)]
 
 
-def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da_sessao=None):
+def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da_sessao=None, invalidas=None):
     """Devolve ({id da resposta ou referência provisória: (modelo, usage, extras)}, duração em segundos).
 
     `extras` é {posição em usage.iterations: (modelo, usage)} do que o topo não inclui.
@@ -215,7 +223,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
         modelo = _texto(msg.get("model"))
         if not isinstance(uso, dict) or modelo == "<synthetic>":
             continue
-        novo = _valores(uso)
+        novo = _valores(uso, invalidas)
         # Uma referência provisória não é um message.id, mesmo que o texto coincida.
         mid = _identificador(msg.get("id"))
         referencias = [(campo, obj[campo]) for campo in ("requestId", "uuid")
@@ -237,7 +245,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
         for posicao, item in enumerate(iteracoes if isinstance(iteracoes, list) else []):
             if not isinstance(item, dict) or item.get("type") not in FORA_DO_TOPO:
                 continue
-            valores = _valores(item)
+            valores = _valores(item, invalidas)
             modelo_extra = _texto(item.get("model"))
             if posicao in extras:
                 anterior_extra, numeros = extras[posicao]
@@ -369,11 +377,12 @@ def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
 
 def analisar(caminho, desde=None):
     quebradas = [0]
+    invalidas = [0]
     pasta_sessao = caminho[:-len(".jsonl")]
     do_coordenador = {}
     referencias = ({}, {})
     respostas_coord, duracao_coord = ler_transcript(
-        caminho, desde, quebradas, do_coordenador, referencias_da_sessao=referencias)
+        caminho, desde, quebradas, do_coordenador, referencias_da_sessao=referencias, invalidas=invalidas)
     donos = {chave: (0, respostas_coord) for chave in respostas_coord}
 
     arquivos = sorted(arquivos_de_agentes(pasta_sessao))
@@ -382,7 +391,8 @@ def analisar(caminho, desde=None):
     por_agente = []
     for ordem, arquivo in enumerate(arquivos, 1):
         agente = os.path.basename(arquivo)[len("agent-"):-len(".jsonl")]
-        respostas, duracao = ler_transcript(arquivo, desde, quebradas, referencias_da_sessao=referencias)
+        respostas, duracao = ler_transcript(
+            arquivo, desde, quebradas, referencias_da_sessao=referencias, invalidas=invalidas)
         novas = {}
         for chave, resposta in respostas.items():
             # Cópias posteriores completam os valores no transcript que registrou a resposta primeiro.
@@ -419,6 +429,7 @@ def analisar(caminho, desde=None):
         "total": total,
         "parte_coordenador_pct": parte,
         "linhas_quebradas": quebradas[0],
+        "contagens_invalidas": invalidas[0],
         "grupos_ambiguos": ambiguos,
         "linhas_sem_identificador": sum(isinstance(k, tuple) and k[0] == "linha" for k in donos),
         "formula": FORMULA,
@@ -477,6 +488,9 @@ def tabela(dados):
     if sem_id:
         quantidade = "1 linha sem identificador" if sem_id == 1 else "%d linhas sem identificador" % sem_id
         saida.append("A estimativa conta separadamente %s. Cópias podem inflar o total." % quantidade)
+    if dados["contagens_invalidas"]:
+        saida.append("Contagens de tokens inválidas ignoradas: %d. O total pode estar incompleto."
+                     % dados["contagens_invalidas"])
     if dados["linhas_quebradas"]:
         saida.append("Linhas inválidas ignoradas: %d." % dados["linhas_quebradas"])
     return "\n".join(saida)
