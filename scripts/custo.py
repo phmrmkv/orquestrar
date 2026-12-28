@@ -276,7 +276,7 @@ def descricoes_em_disco(pasta_sessao, arquivos, quebradas):
                     achadas[obj["agentId"]] = obj["label"]
     for caminho in arquivos:
         try:
-            with open(caminho[:-len(".jsonl")] + ".meta.json", encoding="utf-8") as arquivo:
+            with open(caminho[:-len(".jsonl")] + ".meta.json", encoding="utf-8-sig") as arquivo:
                 descricao = json.load(arquivo).get("description")
         except (OSError, ValueError, AttributeError):
             continue

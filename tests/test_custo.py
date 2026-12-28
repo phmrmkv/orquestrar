@@ -230,6 +230,17 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["total"]["escrita_cache"], 900)
         self.assertEqual(d["total"]["peso"], 100 + 500 + 200 + 100 + 50 + 500)
 
+    def test_descricao_exportada_com_bom(self):
+        base = os.path.join(self.projeto(), "s1")
+        gravar(base + ".jsonl", [resposta("c1")])
+        sub = os.path.join(base, "subagents")
+        gravar(os.path.join(sub, "agent-aaa.jsonl"), [resposta("a1")])
+        gravar(os.path.join(sub, "journal.jsonl"), [{"agentId": "aaa", "label": "antiga"}])
+        gravar(os.path.join(sub, "agent-aaa.meta.json"), ['\ufeff{"description": "revisão"}'])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["frentes"][0]["frente"], "revisão")
+        self.assertEqual(d["total"]["respostas"], 2)
+
     def test_frentes_diretas_e_de_workflow_com_nomes(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [
