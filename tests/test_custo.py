@@ -64,6 +64,47 @@ class CustoTest(unittest.TestCase):
         self.assertIn("[31mx", r.stdout)
         self.assertNotIn("\x1b", r.stdout)
 
+    def test_id_tardio_na_mesma_requisicao(self):
+        parcial = dict(resposta(None, saida=3, entrada=10), requestId="r1", uuid="u1")
+        final = dict(resposta("m1", saida=7, entrada=8), requestId="r1", uuid="u1")
+        for linhas in ([parcial, final], [final, parcial]):
+            with self.subTest(primeiro=linhas[0]["message"]["id"]):
+                gravar(os.path.join(self.projeto(), "s1.jsonl"), linhas)
+                total = self.dados("--sessao", "s1")["total"]
+                self.assertEqual(total["respostas"], 1)
+                self.assertEqual(total["entrada"], 10)
+                self.assertEqual(total["saida"], 7)
+                self.assertEqual(total["peso"], 45)
+
+    def test_uuid_inicial_sem_request_id(self):
+        linhas = [dict(resposta(None, entrada=12), uuid="u1"),
+                  dict(resposta("m1", saida=4), requestId="r1", uuid="u1")]
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), linhas)
+        total = self.dados("--sessao", "s1")["total"]
+        self.assertEqual(total["respostas"], 1)
+        self.assertEqual(total["entrada"], 12)
+        self.assertEqual(total["saida"], 4)
+
+    def test_referencia_invalida_nao_descarta_id(self):
+        linhas = [dict(resposta("m1"), requestId=["invalido"], uuid={"id": 4})]
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), linhas)
+        self.assertEqual(self.dados("--sessao", "s1")["total"]["respostas"], 1)
+
+    def test_ids_distintos_nao_sao_unidos_por_requisicao_ambigua(self):
+        linhas = [dict(resposta(mid, saida=n), requestId="r1")
+                  for mid, n in [(None, 3), ("m1", 7), ("m2", 4)]]
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), linhas)
+        total = self.dados("--sessao", "s1")["total"]
+        self.assertEqual(total["respostas"], 3)
+        self.assertEqual(total["saida"], 14)
+
+    def test_id_de_mensagem_nao_colide_com_request_id_de_outra(self):
+        linhas = [resposta("r1", saida=2), dict(resposta(None, saida=3), requestId="r1")]
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), linhas)
+        total = self.dados("--sessao", "s1")["total"]
+        self.assertEqual(total["respostas"], 2)
+        self.assertEqual(total["saida"], 5)
+
     def test_usage_repetido_conta_uma_vez_com_o_maior_valor(self):
         gravar(os.path.join(self.projeto(), "s1.jsonl"), [
             resposta("m1", saida=3, entrada=10),

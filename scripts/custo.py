@@ -177,7 +177,7 @@ def _maiores(a, b):
 
 
 def ler_transcript(caminho, desde, quebradas, descricoes=None):
-    """Devolve ({message.id: (modelo, usage, extras)}, duração em segundos).
+    """Devolve ({id da resposta ou referência provisória: (modelo, usage, extras)}, duração em segundos).
 
     `extras` é {posição em usage.iterations: (modelo, usage)} do que o topo não inclui.
 
@@ -185,6 +185,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None):
     Se `descricoes` vier, recolhe nela {agentId: descrição} das chamadas de agente.
     """
     respostas = {}
+    ids_por_referencia = {}
     primeiro = ultimo = None
     for obj in linhas_json(caminho, quebradas):
         if descricoes is not None:
@@ -205,7 +206,14 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None):
         if not isinstance(uso, dict) or modelo == "<synthetic>":
             continue
         novo = _valores(uso)
-        chave = msg.get("id") or obj.get("requestId") or obj.get("uuid")
+        # Uma referência provisória não é um message.id, mesmo que o texto coincida.
+        mid = msg.get("id")
+        referencias = [(campo, obj[campo]) for campo in ("requestId", "uuid")
+                       if isinstance(obj.get(campo), (str, int)) and obj[campo]]
+        if mid:
+            for referencia in referencias:
+                ids_por_referencia.setdefault(referencia, set()).add(mid)
+        chave = mid or (referencias[0] if referencias else None)
         extras = {}
         if chave in respostas:
             _, anterior, extras = respostas[chave]
@@ -219,6 +227,11 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None):
                 valores = _maiores(valores, extras[posicao][1])
             extras[posicao] = (item.get("model") or modelo or "?", valores)
         respostas[chave] = (modelo or "?", novo, extras)
+    # Só ao final sabemos se a referência aponta para uma única resposta.
+    for referencia, ids in ids_por_referencia.items():
+        if referencia in respostas and len(ids) == 1:
+            mid, = ids
+            respostas[mid] = _mesclar_respostas(respostas[mid], respostas.pop(referencia))
     duracao = ultimo - primeiro if primeiro is not None else 0
     return respostas, duracao
 
