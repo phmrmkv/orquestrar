@@ -193,7 +193,8 @@ def _maiores(a, b):
     return [max(x, y) for x, y in zip(a, b)]
 
 
-def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da_sessao=None, invalidas=None):
+def ler_transcript(caminho, desde, quebradas, descricoes=None, *,
+                   referencias_da_sessao=None, invalidas=None, sem_data=None):
     """Devolve ({id da resposta ou referência provisória: (modelo, usage, extras)}, duração em segundos).
 
     `extras` é {posição em usage.iterations: (modelo, usage)} do que o topo não inclui.
@@ -211,7 +212,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
             if isinstance(retorno, dict) and _texto(retorno.get("agentId")) and _texto(retorno.get("description")):
                 descricoes[retorno["agentId"]] = retorno["description"]
         quando = instante(obj.get("timestamp"))
-        if desde is not None and (quando is None or quando < desde):
+        if desde is not None and quando is not None and quando < desde:
             continue
         if quando is not None:
             primeiro = quando if primeiro is None else min(primeiro, quando)
@@ -222,6 +223,11 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
         uso = msg.get("usage")
         modelo = _texto(msg.get("model"))
         if not isinstance(uso, dict) or modelo == "<synthetic>":
+            continue
+        if desde is not None and quando is None:
+            # Contamos linhas antes de juntar cópias da mesma resposta.
+            if sem_data is not None:
+                sem_data[0] += 1
             continue
         novo = _valores(uso, invalidas)
         # Uma referência provisória não é um message.id, mesmo que o texto coincida.
@@ -378,11 +384,13 @@ def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
 def analisar(caminho, desde=None):
     quebradas = [0]
     invalidas = [0]
+    sem_data = [0]
     pasta_sessao = caminho[:-len(".jsonl")]
     do_coordenador = {}
     referencias = ({}, {})
     respostas_coord, duracao_coord = ler_transcript(
-        caminho, desde, quebradas, do_coordenador, referencias_da_sessao=referencias, invalidas=invalidas)
+        caminho, desde, quebradas, do_coordenador, referencias_da_sessao=referencias,
+        invalidas=invalidas, sem_data=sem_data)
     donos = {chave: (0, respostas_coord) for chave in respostas_coord}
 
     arquivos = sorted(arquivos_de_agentes(pasta_sessao))
@@ -392,7 +400,8 @@ def analisar(caminho, desde=None):
     for ordem, arquivo in enumerate(arquivos, 1):
         agente = os.path.basename(arquivo)[len("agent-"):-len(".jsonl")]
         respostas, duracao = ler_transcript(
-            arquivo, desde, quebradas, referencias_da_sessao=referencias, invalidas=invalidas)
+            arquivo, desde, quebradas, referencias_da_sessao=referencias,
+            invalidas=invalidas, sem_data=sem_data)
         novas = {}
         for chave, resposta in respostas.items():
             # Cópias posteriores completam os valores no transcript que registrou a resposta primeiro.
@@ -430,6 +439,7 @@ def analisar(caminho, desde=None):
         "parte_coordenador_pct": parte,
         "linhas_quebradas": quebradas[0],
         "contagens_invalidas": invalidas[0],
+        "linhas_sem_data_ignoradas": sem_data[0],
         "grupos_ambiguos": ambiguos,
         "linhas_sem_identificador": sum(isinstance(k, tuple) and k[0] == "linha" for k in donos),
         "formula": FORMULA,
@@ -491,6 +501,9 @@ def tabela(dados):
     if dados["contagens_invalidas"]:
         saida.append("Contagens de tokens inválidas ignoradas: %d. O total pode estar incompleto."
                      % dados["contagens_invalidas"])
+    if dados["linhas_sem_data_ignoradas"]:
+        saida.append("Linhas de uso sem data válida ignoradas por --desde: %d. O total pode estar incompleto."
+                     % dados["linhas_sem_data_ignoradas"])
     if dados["linhas_quebradas"]:
         saida.append("Linhas inválidas ignoradas: %d." % dados["linhas_quebradas"])
     return "\n".join(saida)

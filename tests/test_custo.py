@@ -492,6 +492,32 @@ class CustoTest(unittest.TestCase):
                 self.assertIsNone(custo.instante("1900-01-01T00:00:00"))
         self.assertEqual(custo.instante("1970-01-01T00:00:00Z"), 0)
 
+    def test_desde_avisa_sobre_linhas_de_uso_sem_data_valida(self):
+        base = os.path.join(self.projeto(), "s1")
+        sem_data = resposta("a")
+        del sem_data["timestamp"]
+        gravar(base + ".jsonl", [
+            sem_data, dict(resposta("a"), timestamp=None), resposta("velha", 9),
+            dict(resposta("limite"), timestamp="2030-01-15T09:10:00-03:00"),
+            dict(resposta("s", modelo="<synthetic>"), timestamp=None),
+            {"type": "system"}, {"type": "assistant", "message": {}},
+        ])
+        gravar(os.path.join(base, "subagents", "agent-b.jsonl"), [
+            dict(resposta("b"), timestamp="ontem"), resposta("nova", 11),
+        ])
+        corte = datetime(2030, 1, 15, 12, 10, tzinfo=timezone.utc).astimezone()
+        args = ("--sessao", "s1", "--desde", corte.strftime("%Y-%m-%dT%H:%M"))
+        d = self.dados(*args)
+        self.assertEqual(d["total"]["respostas"], 2)
+        self.assertEqual(d["linhas_sem_data_ignoradas"], 3)
+        self.assertEqual(d["linhas_quebradas"], 0)
+        aviso = "Linhas de uso sem data válida ignoradas por --desde"
+        self.assertIn(aviso + ": 3.", self.rodar(*args).stdout)
+        completo = self.dados("--sessao", "s1")
+        self.assertEqual(completo["total"]["respostas"], 5)
+        self.assertEqual(completo["linhas_sem_data_ignoradas"], 0)
+        self.assertNotIn(aviso, self.rodar("--sessao", "s1").stdout)
+
     def test_desde_em_hora_local(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [resposta("m1", 0), resposta("m2", 30)])
