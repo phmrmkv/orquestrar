@@ -64,6 +64,46 @@ class CustoTest(unittest.TestCase):
         self.assertIn("[31mx", r.stdout)
         self.assertNotIn("\x1b", r.stdout)
 
+    def test_id_invalido_preserva_parciais_e_nao_confunde_booleano_com_numero(self):
+        for campo in ("id", "requestId", "uuid"):
+            with self.subTest(campo=campo):
+                linhas = []
+                for valor in (1, True, 1.0, "1", 1):
+                    linha = resposta(None)
+                    (linha["message"] if campo == "id" else linha)[campo] = valor
+                    linhas.append(linha)
+                gravar(os.path.join(self.projeto(), "s1.jsonl"), linhas)
+                d = self.dados("--sessao", "s1")
+                self.assertEqual(d["total"]["respostas"], 4)
+                self.assertEqual(d["linhas_sem_identificador"], 2)
+
+    def test_id_invalido_recupera_uuid_sem_perder_uso(self):
+        parcial = dict(resposta(["x"], entrada=17), requestId={"x": 1}, uuid="u")
+        final = dict(resposta("ok", saida=4), uuid="u")
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [parcial, final, resposta({"x": 1})])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["respostas"], 2)
+        self.assertEqual(d["total"]["entrada"], 27)
+        self.assertEqual(d["total"]["saida"], 5)
+        self.assertEqual(d["linhas_sem_identificador"], 1)
+
+    def test_metadados_invalidos_nao_interrompem_relatorio(self):
+        base = os.path.join(self.projeto(), "s1")
+        linha = resposta("m", modelo=["x"])
+        linha["message"]["usage"]["iterations"] = [
+            {"type": "advisor_message", "model": {"x": 1}, "output_tokens": 8}]
+        gravar(base + ".jsonl", [
+            {"toolUseResult": {"agentId": [1], "description": "ignorar"}},
+            {"toolUseResult": {"agentId": "a", "description": "correta"}}, linha])
+        gravar(os.path.join(base, "journal.jsonl"), [
+            {"agentId": {"a": 1}, "label": "ignorar"}, {"agentId": "a", "label": [1]}])
+        gravar(os.path.join(base, "agent-a.jsonl"), [resposta("a")])
+        gravar(os.path.join(base, "agent-a.meta.json"), [{"description": {"a": 1}}])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["saida"], 10)
+        self.assertEqual(d["coordenador"]["modelo"], "?")
+        self.assertEqual(d["frentes"][0]["frente"], "correta")
+
     def test_id_tardio_na_mesma_requisicao(self):
         parcial = dict(resposta(None, saida=3, entrada=10), requestId="r1", uuid="u1")
         final = dict(resposta("m1", saida=7, entrada=8), requestId="r1", uuid="u1")

@@ -152,6 +152,15 @@ def instante(texto):
         return None
 
 
+def _identificador(valor):
+    # Em Python, True, 1 e 1.0 são a mesma chave. Aceite só IDs de texto ou inteiros.
+    return valor if type(valor) in (str, int) and valor else None
+
+
+def _texto(valor):
+    return valor if isinstance(valor, str) and valor else None
+
+
 def _numero(valor):
     return valor if isinstance(valor, (int, float)) else 0
 
@@ -191,7 +200,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
     for obj in linhas_json(caminho, quebradas):
         if descricoes is not None:
             retorno = obj.get("toolUseResult")
-            if isinstance(retorno, dict) and retorno.get("agentId") and retorno.get("description"):
+            if isinstance(retorno, dict) and _texto(retorno.get("agentId")) and _texto(retorno.get("description")):
                 descricoes[retorno["agentId"]] = retorno["description"]
         quando = instante(obj.get("timestamp"))
         if desde is not None and (quando is None or quando < desde):
@@ -203,14 +212,14 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
         if obj.get("type") != "assistant" or not isinstance(msg, dict):
             continue
         uso = msg.get("usage")
-        modelo = msg.get("model")
+        modelo = _texto(msg.get("model"))
         if not isinstance(uso, dict) or modelo == "<synthetic>":
             continue
         novo = _valores(uso)
         # Uma referência provisória não é um message.id, mesmo que o texto coincida.
-        mid = msg.get("id")
+        mid = _identificador(msg.get("id"))
         referencias = [(campo, obj[campo]) for campo in ("requestId", "uuid")
-                       if isinstance(obj.get(campo), (str, int)) and obj[campo]]
+                       if _identificador(obj.get(campo))]
         if mid:
             for referencia in referencias:
                 ids_por_referencia.setdefault(referencia, set()).add(mid)
@@ -230,7 +239,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
             valores = _valores(item)
             if posicao in extras:
                 valores = _maiores(valores, extras[posicao][1])
-            extras[posicao] = (item.get("model") or modelo or "?", valores)
+            extras[posicao] = (_texto(item.get("model")) or modelo or "?", valores)
         respostas[chave] = (modelo or "?", novo, extras)
     if referencias_da_sessao is None:
         _conciliar_referencias({chave: (0, respostas) for chave in respostas}, ids_por_referencia, refs_parciais)
@@ -273,7 +282,7 @@ def descricoes_em_disco(pasta_sessao, arquivos, quebradas):
     for raiz, _, nomes in os.walk(pasta_sessao):
         if "journal.jsonl" in nomes:
             for obj in linhas_json(os.path.join(raiz, "journal.jsonl"), quebradas):
-                if obj.get("agentId") and obj.get("label"):
+                if _texto(obj.get("agentId")) and _texto(obj.get("label")):
                     achadas[obj["agentId"]] = obj["label"]
     for caminho in arquivos:
         try:
@@ -281,7 +290,7 @@ def descricoes_em_disco(pasta_sessao, arquivos, quebradas):
                 descricao = json.load(arquivo).get("description")
         except (OSError, ValueError, AttributeError):
             continue
-        if descricao:
+        if _texto(descricao):
             achadas[os.path.basename(caminho)[len("agent-"):-len(".jsonl")]] = descricao
     return achadas
 
