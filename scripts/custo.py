@@ -186,7 +186,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
     Com `referencias_da_sessao`, registra os IDs e adia a conciliação para o conjunto.
     """
     respostas = {}
-    ids_por_referencia = {} if referencias_da_sessao is None else referencias_da_sessao
+    ids_por_referencia, refs_parciais = ({}, {}) if referencias_da_sessao is None else referencias_da_sessao
     primeiro = ultimo = None
     for obj in linhas_json(caminho, quebradas):
         if descricoes is not None:
@@ -214,6 +214,9 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
         if mid:
             for referencia in referencias:
                 ids_por_referencia.setdefault(referencia, set()).add(mid)
+        elif referencias:
+            # Cópias da mesma parcial podem trazer referências adicionais.
+            refs_parciais.setdefault(referencias[0], set()).update(referencias)
         chave = mid or (referencias[0] if referencias else None)
         extras = {}
         if chave in respostas:
@@ -229,7 +232,7 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da
             extras[posicao] = (item.get("model") or modelo or "?", valores)
         respostas[chave] = (modelo or "?", novo, extras)
     if referencias_da_sessao is None:
-        _conciliar_referencias({chave: (0, respostas) for chave in respostas}, ids_por_referencia)
+        _conciliar_referencias({chave: (0, respostas) for chave in respostas}, ids_por_referencia, refs_parciais)
     duracao = ultimo - primeiro if primeiro is not None else 0
     return respostas, duracao
 
@@ -295,10 +298,11 @@ def _mesclar_respostas(anterior, nova):
     return (modelo if modelo != "?" else novo_modelo, _maiores(valores, novos_valores), extras)
 
 
-def _conciliar_referencias(donos, ids_por_referencia):
-    # Só depois de ler todos os arquivos sabemos se uma referência é inequívoca.
-    for referencia, ids in ids_por_referencia.items():
-        if referencia not in donos or len(ids) != 1:
+def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
+    # Só depois de ler todos os arquivos sabemos se as referências concordam.
+    for referencia, grupo in refs_parciais.items():
+        ids = {mid for ref in grupo for mid in ids_por_referencia.get(ref, ())}
+        if len(ids) != 1:
             continue
         mid, = ids
         ordem_ref, parciais = donos[referencia]
@@ -317,7 +321,7 @@ def analisar(caminho, desde=None):
     quebradas = [0]
     pasta_sessao = caminho[:-len(".jsonl")]
     do_coordenador = {}
-    referencias = {}
+    referencias = ({}, {})
     respostas_coord, duracao_coord = ler_transcript(
         caminho, desde, quebradas, do_coordenador, referencias_da_sessao=referencias)
     donos = {chave: (0, respostas_coord) for chave in respostas_coord}
@@ -341,7 +345,7 @@ def analisar(caminho, desde=None):
         if novas:
             por_agente.append((agente, novas, duracao))
 
-    _conciliar_referencias(donos, referencias)
+    _conciliar_referencias(donos, *referencias)
     coordenador = somar(respostas_coord.values(), duracao_coord)
     coordenador.update(frente="coordenador", id=None)
     frentes = []

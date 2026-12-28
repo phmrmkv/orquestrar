@@ -110,6 +110,24 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["total"]["respostas"], 3)
         self.assertEqual(d["total"]["saida"], 14)
 
+    def test_parcial_com_referencias_contraditorias(self):
+        base = os.path.join(self.projeto(), "s1")
+        sub = os.path.join(base, "subagents")
+        gravar(base + ".jsonl", [dict(resposta(None, entrada=8, saida=3), requestId="r", uuid="u")])
+        gravar(os.path.join(sub, "agent-a.jsonl"), [dict(resposta("m1", entrada=9, saida=7), requestId="r")])
+        gravar(os.path.join(sub, "agent-b.jsonl"), [dict(resposta("m2", entrada=6, saida=5), uuid="u")])
+        total = self.dados("--sessao", "s1")["total"]
+        self.assertEqual((total["respostas"], total["entrada"], total["saida"]), (3, 23, 15))
+
+    def test_so_uuid_liga_a_parcial(self):
+        base = os.path.join(self.projeto(), "s1")
+        gravar(base + ".jsonl", [dict(resposta(None, entrada=10, saida=3), requestId="r", uuid="u")])
+        gravar(os.path.join(base, "subagents", "agent-a.jsonl"), [dict(resposta("m", entrada=8, saida=7), uuid="u")])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["frentes"], [])
+        self.assertEqual(d["total"]["respostas"], 1)
+        self.assertEqual(d["coordenador"]["peso"], 45)
+
     def test_uuid_inicial_sem_request_id(self):
         linhas = [dict(resposta(None, entrada=12), uuid="u1"),
                   dict(resposta("m1", saida=4), requestId="r1", uuid="u1")]
