@@ -271,28 +271,50 @@ def descricoes_em_disco(pasta_sessao, arquivos, quebradas):
     return achadas
 
 
+def _mesclar_respostas(anterior, nova):
+    modelo, valores, extras = anterior
+    novo_modelo, novos_valores, novos_extras = nova
+    for posicao, (modelo_extra, valor_extra) in novos_extras.items():
+        if posicao in extras:
+            modelo_anterior, valor_anterior = extras[posicao]
+            if modelo_anterior != "?":
+                modelo_extra = modelo_anterior
+            valor_extra = _maiores(valor_anterior, valor_extra)
+        extras[posicao] = (modelo_extra, valor_extra)
+    return (modelo if modelo != "?" else novo_modelo, _maiores(valores, novos_valores), extras)
+
+
 def analisar(caminho, desde=None):
     quebradas = [0]
     pasta_sessao = caminho[:-len(".jsonl")]
     do_coordenador = {}
-    respostas, duracao = ler_transcript(caminho, desde, quebradas, do_coordenador)
-    vistos = set(respostas)
-    coordenador = somar(respostas.values(), duracao)
-    coordenador.update(frente="coordenador", id=None)
+    respostas_coord, duracao_coord = ler_transcript(caminho, desde, quebradas, do_coordenador)
+    donos = {chave: respostas_coord for chave in respostas_coord}
 
     arquivos = sorted(arquivos_de_agentes(pasta_sessao))
     nomes = dict(do_coordenador)
     nomes.update(descricoes_em_disco(pasta_sessao, arquivos, quebradas))
-    frentes = []
+    por_agente = []
     for arquivo in arquivos:
         agente = os.path.basename(arquivo)[len("agent-"):-len(".jsonl")]
         respostas, duracao = ler_transcript(arquivo, desde, quebradas)
-        # Um agente derivado pode copiar respostas já contadas: não repete.
-        novas = [v for k, v in respostas.items() if k not in vistos]
-        vistos.update(respostas)
-        if not novas:
-            continue
-        linha = somar(novas, duracao)
+        novas = {}
+        for chave, resposta in respostas.items():
+            # Cópias posteriores completam os valores no transcript que registrou a resposta primeiro.
+            if chave in donos:
+                dono = donos[chave]
+                dono[chave] = _mesclar_respostas(dono[chave], resposta)
+            else:
+                novas[chave] = resposta
+                donos[chave] = novas
+        if novas:
+            por_agente.append((agente, novas, duracao))
+
+    coordenador = somar(respostas_coord.values(), duracao_coord)
+    coordenador.update(frente="coordenador", id=None)
+    frentes = []
+    for agente, respostas, duracao in por_agente:
+        linha = somar(respostas.values(), duracao)
         texto = " ".join(str(nomes.get(agente) or agente).split())
         linha.update(frente="".join(c for c in texto if c.isprintable()), id=agente)
         frentes.append(linha)

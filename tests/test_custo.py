@@ -75,6 +75,58 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["total"]["entrada"], 10)
         self.assertEqual(d["total"]["saida"], 50)
 
+    def test_uso_copiado_nas_frentes_completa_o_coordenador(self):
+        def com_extras(entrada, saida, entrada_extra, saida_extra, compactacao=None):
+            linha = resposta("m1", entrada=entrada, saida=saida, modelo="claude-sonnet-x")
+            iteracoes = [
+                {"type": "advisor_message", "model": "claude-opus-x",
+                 "input_tokens": entrada_extra, "output_tokens": saida_extra},
+                {"type": "message", "input_tokens": entrada, "output_tokens": saida},
+            ]
+            if compactacao is not None:
+                iteracoes.append({"type": "compaction", "model": "claude-haiku-x",
+                                  "input_tokens": compactacao[0], "output_tokens": compactacao[1]})
+            linha["message"]["usage"]["iterations"] = iteracoes
+            return linha
+
+        base = os.path.join(self.projeto(), "s1")
+        sub = os.path.join(base, "subagents")
+        gravar(base + ".jsonl", [com_extras(10, 3, 12, 2)])
+        gravar(os.path.join(sub, "agent-a.jsonl"), [com_extras(2, 50, 4, 8, (3, 4))])
+        gravar(os.path.join(sub, "agent-b.jsonl"), [com_extras(20, 9, 18, 1, (1, 6))])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["frentes"], [])
+        self.assertEqual(d["coordenador"]["respostas"], 1)
+        self.assertEqual(d["coordenador"]["entrada"], 41)
+        self.assertEqual(d["coordenador"]["saida"], 64)
+        self.assertEqual(d["coordenador"]["modelo"], "sonnet-x+haiku-x+opus-x")
+        self.assertEqual(d["total"]["peso"], 361)
+        self.assertEqual(d["parte_coordenador_pct"], 100.0)
+
+    def test_uso_copiado_entre_frentes_muda_o_peso_da_primeira(self):
+        base = os.path.join(self.projeto(), "s1")
+        sub = os.path.join(base, "subagents")
+        gravar(base + ".jsonl", [resposta("coord")])
+        gravar(os.path.join(sub, "agent-a.jsonl"), [resposta("m1", entrada=6, saida=2)])
+        gravar(os.path.join(sub, "agent-b.jsonl"), [
+            resposta("m1", entrada=10, saida=7), resposta("m2", saida=10),
+        ])
+        outra = resposta("m1", entrada=8, saida=40)
+        outra["message"]["usage"]["iterations"] = [
+            {"type": "advisor_message", "model": "claude-sonnet-x",
+             "input_tokens": 2, "output_tokens": 3},
+        ]
+        gravar(os.path.join(sub, "agent-c.jsonl"), [outra])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual([f["id"] for f in d["frentes"]], ["a", "b"])
+        primeira = d["frentes"][0]
+        self.assertEqual((primeira["respostas"], primeira["entrada"], primeira["saida"],
+                          primeira["modelo"], primeira["peso"]), (1, 12, 43, "opus-x+sonnet-x", 227))
+        self.assertEqual(d["total"]["respostas"], 3)
+        for campo, total in d["total"].items():
+            self.assertEqual(total, sum(l[campo] for l in d["frentes"] + [d["coordenador"]]))
+        self.assertEqual(d["parte_coordenador_pct"], 5.0)
+
     def test_peso_de_cada_tipo_e_sem_detalhe_de_cache(self):
         sem_detalhe = resposta("m2", entrada=0, saida=0, e5m=400, detalhe=False)
         gravar(os.path.join(self.projeto(), "s1.jsonl"), [

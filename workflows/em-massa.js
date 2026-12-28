@@ -89,24 +89,40 @@ const lista = itens.map((item, i) => {
 })
 
 // Dois agentes ao mesmo tempo no mesmo arquivo estragam o trabalho dos dois.
-// O caminho vira pedaços, sem ".", barra sobrando nem ".." que dê para resolver.
-const pedacos = caminho => caminho.trim().replace(/\\/g, '/').toLowerCase().split('/').reduce((partes, p, i) => {
-  if (p === '..' && partes.length && !['', '..'].includes(partes[partes.length - 1])) partes.pop()
-  else if (p !== '.' && (p !== '' || i === 0)) partes.push(p)
-  return partes
-}, [])
-// Igual ou pasta que contém. "." contém o que é relativo e não sobe.
-const contem = (a, b) => a.every((p, i) => p === b[i]) && b[a.length] !== '..' && (a.length > 0 || b[0] !== '')
+// A raiz (drive, compartilhamento UNC ou /) limita até onde ".." pode subir.
+const pedacos = (caminho, base = { raiz: '', partes: [] }) => {
+  const normalizado = caminho.replace(/\\/g, '/').toLowerCase()
+  const prefixo = normalizado.match(/^(?:\/\/[^/]+\/+[^/]+|[a-z]:\/?|\/+)/)?.[0] ?? ''
+  const relativoAoDrive = /^[a-z]:$/.test(prefixo)
+  const raiz = /^\/+$/.test(prefixo)
+    ? (/^[a-z]:\/$/.test(base.raiz) ? base.raiz : '/')
+    : relativoAoDrive
+      ? (`${prefixo}/` === base.raiz ? base.raiz : `${prefixo}:rel`)
+      : prefixo.replace(/([^/])\/+/g, '$1/') || base.raiz
+  const partes = !prefixo || (relativoAoDrive && `${prefixo}/` === base.raiz) ? [...base.partes] : []
+  for (const p of normalizado.slice(prefixo.length).split('/')) {
+    if (!p || p === '.') continue
+    if (p !== '..') partes.push(p)
+    else if (partes.length && partes.at(-1) !== '..') partes.pop()
+    else if (!raiz) partes.push(p)
+  }
+  return { raiz, partes }
+}
+const base = pedacos(globalThis.process?.cwd?.() ?? '')
+// Igual ou pasta que contém, sempre dentro da mesma raiz.
+const contem = (a, b) => a.raiz === b.raiz
+  && a.partes.every((p, i) => p === b.partes[i])
+  && b.partes[a.partes.length] !== '..'
 const ids = new Set()
 const vistos = []
 for (const { id, arquivos } of lista) {
   if (ids.has(id)) throw new Error(`O id "${id}" aparece em dois itens. Junte os dois num item só.`)
   ids.add(id)
   for (const arquivo of arquivos) {
-    const partes = pedacos(arquivo)
-    const outro = vistos.find(v => v.id !== id && (contem(v.partes, partes) || contem(partes, v.partes)))
+    const caminho = pedacos(arquivo.trim(), base)
+    const outro = vistos.find(v => v.id !== id && (contem(v.caminho, caminho) || contem(caminho, v.caminho)))
     if (outro) throw new Error(`"${arquivo}" aparece em dois itens (${outro.id} e ${id}). Junte os dois num item só.`)
-    vistos.push({ id, partes })
+    vistos.push({ id, caminho })
   }
 }
 

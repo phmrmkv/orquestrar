@@ -21,7 +21,8 @@ BRIEFING = "\n".join(t + "\nx" for t in (
 
 def rodar(nome, args, respostas=None, demoras=None):
     r = subprocess.run(
-        ["node", os.path.join(AQUI, "roda_roteiro.mjs"), os.path.join(ROTEIROS, nome)],
+        ["node", "--max-old-space-size=512", os.path.join(AQUI, "roda_roteiro.mjs"),
+         os.path.join(ROTEIROS, nome)],
         input=json.dumps({"args": args, "respostas": respostas or {}, "demoras": demoras or {}}),
         capture_output=True, encoding="utf-8", timeout=60)
     if r.returncode:
@@ -114,6 +115,23 @@ class EmMassa(unittest.TestCase):
                      (".", "../a.css"), ("../../a", "a")):
             self.assertNotIn("erro", massa([a, b]), (a, b))
         self.assertNotIn("erro", massa([{"id": 1, "arquivos": ["src", "src/a.css"]}]))
+
+    def test_caminhos_relativos_e_absolutos_sao_comparados(self):
+        pasta = os.getcwd()
+        arquivo = os.path.join(pasta, "src", "a.css")
+        casos = [("src/a.css", arquivo), ("src", arquivo), (".", arquivo),
+                 ("../" + os.path.basename(pasta), arquivo),
+                 ("src\\a.css", arquivo.replace("\\", "/").upper())]
+        drive, sem_drive = os.path.splitdrive(arquivo)
+        if drive.endswith(":"):
+            casos.append((sem_drive.replace("\\", "/"), arquivo))
+        for a, b in casos:
+            with self.subTest(a=a, b=b):
+                r = massa([{"id": "um", "arquivos": [a]}, {"id": "dois", "arquivos": [b]}])
+                self.assertEqual(r.get("erro"), f'"{b}" aparece em dois itens (um e dois). '
+                                                "Junte os dois num item só.")
+                self.assertEqual(r["chamadas"], [])
+        self.assertNotIn("erro", massa(["src/a", os.path.join(pasta, "src", "ab.css")]))
 
     def test_briefing_segue_a_regra_do_gancho(self):
         so_titulos = " ".join(CAMPOS)
