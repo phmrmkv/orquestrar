@@ -101,6 +101,29 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["frentes"][0]["peso"], 45)
         self.assertEqual(d["total"]["respostas"], 1)
 
+    def test_parciais_ligadas_por_uuid(self):
+        a = dict(resposta(None, entrada=12, saida=3), uuid="u")
+        b = dict(resposta(None, saida=5), requestId="r", uuid="u")
+        c = dict(resposta("m", saida=7), requestId="r")
+        d = dict(resposta("n", saida=11), uuid="u")
+        for linhas, esperado in [([a, b], (1, 12, 5)), ([a, b, c], (1, 12, 7)),
+                                 ([a, b, c, d], (3, 32, 23))]:
+            for ordem in (linhas, linhas[::-1]):
+                with self.subTest(linhas=len(linhas), inversa=ordem is not linhas):
+                    gravar(os.path.join(self.projeto(), "s1.jsonl"), ordem)
+                    total = self.dados("--sessao", "s1")["total"]
+                    self.assertEqual((total["respostas"], total["entrada"], total["saida"]), esperado)
+
+    def test_parciais_ligadas_por_copia_tardia(self):
+        base = os.path.join(self.projeto(), "s1")
+        sub = os.path.join(base, "subagents")
+        gravar(base + ".jsonl", [dict(resposta(None, entrada=12), uuid="u")])
+        gravar(os.path.join(sub, "agent-a.jsonl"), [dict(resposta(None, saida=7), requestId="r")])
+        gravar(os.path.join(sub, "agent-b.jsonl"), [dict(resposta(None), requestId="r", uuid="u")])
+        dados = self.dados("--sessao", "s1")
+        self.assertEqual(dados["frentes"], [])
+        self.assertEqual(dados["coordenador"]["peso"], 47)
+
     def test_ambiguidade_em_outro_arquivo(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [dict(resposta(mid, saida=n), requestId="r1")

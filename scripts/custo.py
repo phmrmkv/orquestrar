@@ -298,9 +298,38 @@ def _mesclar_respostas(anterior, nova):
     return (modelo if modelo != "?" else novo_modelo, _maiores(valores, novos_valores), extras)
 
 
+def _agrupar_parciais(donos, refs_parciais):
+    # Uma cópia tardia pode ligar duas parciais antes separadas por requestId e uuid.
+    vizinhos = {}
+    for chave, refs in refs_parciais.items():
+        vizinhos.setdefault(chave, set()).update(refs)
+        for ref in refs:
+            vizinhos.setdefault(ref, set()).add(chave)
+
+    # A primeira ocorrência continua dona do grupo, independentemente da busca.
+    grupos = {}
+    primeira = {}
+    for chave in refs_parciais:
+        if chave in primeira:
+            destino = primeira[chave]
+            _, anteriores = donos[destino]
+            _, atuais = donos[chave]
+            anteriores[destino] = _mesclar_respostas(anteriores[destino], atuais.pop(chave))
+            continue
+        grupo = grupos[chave] = set()
+        pilha = [chave]
+        while pilha:
+            ref = pilha.pop()
+            if ref not in grupo:
+                grupo.add(ref)
+                primeira[ref] = chave
+                pilha.extend(vizinhos[ref])
+    return grupos
+
+
 def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
     # Só depois de ler todos os arquivos sabemos se as referências concordam.
-    for referencia, grupo in refs_parciais.items():
+    for referencia, grupo in _agrupar_parciais(donos, refs_parciais).items():
         ids = {mid for ref in grupo for mid in ids_por_referencia.get(ref, ())}
         if len(ids) != 1:
             continue
