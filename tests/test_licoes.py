@@ -670,6 +670,28 @@ class TabelaCerta(Base):
         self.assertEqual(self.nova(caminho)[0], 0)
         self.assertEqual(self.texto_de(caminho), cabecalho + NOVA + linha)
 
+    def test_nova_com_cuidado_antes_do_que_aconteceu(self):
+        cabecalho = CABECALHO.replace(
+            "O que aconteceu | Cuidado no briefing", "Cuidado no briefing | O que aconteceu")
+        caminho = self.criar(cabecalho)
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertEqual(
+            self.texto_de(caminho),
+            cabecalho + "| 10/03/2026 | cli | Fixar a versão da ferramenta | Quebrou |\n",
+        )
+
+    def test_montar_linha_sem_coluna_rotulada_aconteceu(self):
+        for nomes, esperado in (
+                (["cuidado"], "| hoje | cli | ajustar |"),
+                (["cuidado", "erro", "extra"], "| hoje | cli | ajustar | quebrou | |"),
+                (["extra", "erro", "cuidado"], "| hoje | cli | | quebrou | ajustar |")):
+            with self.subTest(nomes=nomes):
+                self.assertEqual(
+                    licoes.montar_linha(["data", "projeto"] + nomes, "hoje", "cli",
+                                       "quebrou", "ajustar"),
+                    esperado,
+                )
+
     def test_sem_cuidado_vale_a_primeira_de_data_e_projeto(self):
         primeira = self.HISTORICO + "| **Data** | Projeto | Erro | Lição |\n|---|---|---|---|\n"
         horas = ("\n| Data | Projeto | Horas | Valor |\n|---|---|---|---|\n"

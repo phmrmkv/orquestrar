@@ -307,6 +307,24 @@ class EmMassa(unittest.TestCase):
             self.assertIn(trecho, r.get("erro", ""), troca)
             self.assertEqual(r["chamadas"], [], "não pode gastar antes de recusar")
 
+    def test_recusa_itens_invalidos_antes_de_qualquer_agente(self):
+        for item, trecho in (
+                ("", "lista de caminhos"),
+                (" \t", "lista de caminhos"),
+                (None, "caminho ou um objeto"),
+                (123, "caminho ou um objeto"),
+                (True, "caminho ou um objeto"),
+                (["b"], "caminho ou um objeto"),
+                ({}, "lista de caminhos"),
+                ({"arquivos": [""]}, "lista de caminhos"),
+                ({"arquivos": "   "}, "lista de caminhos"),
+                ({"arquivos": ["b", None]}, "lista de caminhos")):
+            with self.subTest(item=item):
+                r = massa(["a", item])
+                self.assertIn("Item 2", r.get("erro", ""))
+                self.assertIn(trecho, r["erro"])
+                self.assertEqual(r["chamadas"], [])
+
 
 ACHADO = {"titulo": "t", "arquivo": "a.js", "linha": 3, "caso": "c", "gravidade": "baixa"}
 

@@ -75,14 +75,17 @@ const agentes = itens.length + Math.ceil(itens.length / porLote)
 if (agentes > 1000) throw new Error(`São ${agentes} agentes e o teto é 1.000 por execução. Divida os itens em mais de uma.`)
 
 const lista = itens.map((item, i) => {
-  if (typeof item === 'string') return { id: item, arquivos: [item] }
-  const id = String(item.id ?? i + 1)
-  const arquivos = typeof item.arquivos === 'string' ? [item.arquivos] : item.arquivos
+  const dados = typeof item === 'string' ? { id: item, arquivos: [item] } : item
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
+    throw new Error(`Item ${i + 1}: informe um caminho ou um objeto com arquivos.`)
+  }
+  const id = String(dados.id ?? i + 1)
+  const arquivos = typeof dados.arquivos === 'string' ? [dados.arquivos] : dados.arquivos
   // Sem arquivo, a resposta do agente não teria onde ficar: só o veredito volta.
   if (!Array.isArray(arquivos) || !arquivos.length || arquivos.some(a => typeof a !== 'string' || !a.trim())) {
-    throw new Error(`Item "${id}": falta arquivos (lista de caminhos). Item só de leitura grava a resposta num arquivo dele.`)
+    throw new Error(`Item ${i + 1} ("${id}"): falta arquivos (lista de caminhos). Item só de leitura grava a resposta num arquivo dele.`)
   }
-  return { ...item, id, arquivos }
+  return { ...dados, id, arquivos }
 })
 
 // Dois agentes ao mesmo tempo no mesmo arquivo estragam o trabalho dos dois.

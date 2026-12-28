@@ -159,22 +159,73 @@ def datas_de(celula):
     return achadas
 
 
+def _normalizar_coluna(texto):
+    return " ".join(re.sub(r"[*_`]", "", normalizar(texto)).split())
+
+
 def colunas(cabecalho):
-    """Nomes das colunas sem negrito, crase, acento nem caixa."""
-    return [re.sub(r"[*_`]", "", normalizar(v)).strip() for v in valores(cabecalho)]
+    """Nomes das colunas sem negrito, crase, acento, espacos repetidos nem caixa."""
+    return [_normalizar_coluna(v) for v in valores(cabecalho)]
+
+
+_TERMO_EVENTO = (
+    r"(?:erros?|causas?|problemas?|falhas?|motivos?|incidentes?|acontecimentos?|"
+    r"ocorrencias?|sintomas?|efeitos?|defeitos?|bugs?|quebras?|regressao|regressoes|"
+    r"(?:o )?que (?:aconteceu|ocorreu|houve|deu errado))"
+)
+_DESCRITOR_EVENTO = (
+    r"(?:descricao|descricoes|resumos?|relatos?|detalhes?|detalhamentos?|"
+    r"mensagem|mensagens|textos?|contextos?|explicacao|explicacoes|"
+    r"observacao|observacoes|notas?|historicos?|cenarios?)"
+)
+_COLUNA_ACONTECEU = re.compile(
+    r"^(?:o )?que (?:aconteceu|ocorreu|houve|deu errado)\b"
+    r"|^(?:aconteceu|ocorreu|houve|deu errado)\??$"
+)
+_COLUNA_EVENTO = re.compile(
+    rf"^(?:{_TERMO_EVENTO}\b(?!\s+(?:ids?|codigos?|numeros?|status|urls?|links?|datas?)\b)"
+    rf"|{_DESCRITOR_EVENTO}\s+(?:d[eao]s?|sobre)\s+{_TERMO_EVENTO}\b)"
+)
+_PREFIXO_METADADO = re.compile(
+    r"^(?:status|estados?|situacao|situacoes|ids?|codigos?|numeros?|datas?|dias?|horas?|horarios?|prazos?|"
+    r"quando|onde|locais|local|arquivos?|modulos?|ambientes?|versao|versoes|origens|origem|fontes?|"
+    r"etapas?|fases?|sprints?|donos?|autor(?:es)?|responsaveis|responsavel|quem|equipes?|times?|areas?|"
+    r"links?|urls?|uris?|refs?|referencias?|tickets?|cards?|chamados?|issues?|prs?|commits?|branches?|ramos?|"
+    r"severidades?|gravidades?|prioridades?|impactos?|riscos?|categorias?|tipos?|classes?|tags?|nivel|niveis)\b"
+    r"|^(?:registrad[oa]s?|detectad[oa]s?|identificad[oa]s?|reportad[oa]s?|relatad[oa]s?|"
+    r"vist[oa]s?|criad[oa]s?|abert[oa]s?|fechad[oa]s?|resolvid[oa]s?|corrigid[oa]s?|"
+    r"revisad[oa]s?|validad[oa]s?|publicad[oa]s?)\s+(?:em|no|na|nos|nas|quando|onde|por|pelo|pela)\b"
+    r"|^(?:aconteceu|ocorreu|houve|falhou|quebrou)\s+(?:(?:quando|onde|por|pelo|pela)\b|em(?:\s*\([^)]*\))?\??$)"
+)
 
 
 def indice_cuidado(nomes):
     """Índice da coluna Cuidado no cabeçalho, ou None quando é a última."""
-    candidatas = list(enumerate(nomes[2:], 2))
+    norm = [_normalizar_coluna(n) for n in nomes]
+    candidatas = list(enumerate(norm[2:], 2))
     idx = (
         next((i for i, n in candidatas if n in ("cuidado", "cuidados")), None)
         or next((i for i, n in candidatas if re.match(r"^cuidados?\b", n)), None)
         or next((i for i, n in candidatas if "cuidado" in n), None)
     )
-    if idx is None or idx == len(nomes) - 1:
+    if idx is None or idx == len(norm) - 1:
         return None
     return idx
+
+
+def indice_aconteceu(nomes, pos):
+    """Índice da coluna de acontecimento/erro fora de Cuidado, ou None se não houver."""
+    norm = [_normalizar_coluna(n) for n in nomes]
+    livres = [i for i in range(2, len(norm)) if i != pos and not _PREFIXO_METADADO.match(norm[i])]
+    if not livres:
+        return None
+    por_nome = next((i for i in livres if _COLUNA_ACONTECEU.match(norm[i])), None)
+    if por_nome is not None:
+        return por_nome
+    por_termo = next((i for i in livres if _COLUNA_EVENTO.match(norm[i])), None)
+    if por_termo is not None:
+        return por_termo
+    return next((i for i in reversed(livres) if i < pos), None)
 
 
 def _mapear(linhas):
@@ -226,15 +277,23 @@ def extrair(texto, arquivo):
     """Todas as lições de um texto Markdown."""
     linhas = [linha.rstrip("\r") for linha in texto.split("\n")]
     lidas = _mapear(linhas)[0]
-    entradas = sorted((i, indice_cuidado(t[0])) for t in lidas for i in t[2])
+    entradas = sorted((i, t[0], indice_cuidado(t[0])) for t in lidas for i in t[2])
     licoes = []
-    for i, col_cuidado in entradas:
+    for i, nomes, col_cuidado in entradas:
         partes = valores(linhas[i])
         pos = len(partes) - 1 if col_cuidado is None else min(col_cuidado, len(partes) - 1)
+        trechos = [
+            partes[j]
+            for j in range(2, pos)
+            if partes[j] and (j >= len(nomes) or not _PREFIXO_METADADO.match(nomes[j]))
+        ]
+        pos_ac = indice_aconteceu(nomes, pos)
+        if pos_ac is not None and pos < pos_ac < len(partes) and partes[pos_ac]:
+            trechos.append(partes[pos_ac])
         datas = datas_de(partes[0])
         licoes.append({
             "data": partes[0], "projeto": partes[1],
-            "aconteceu": " | ".join(p for p in partes[2:pos] if p),
+            "aconteceu": " | ".join(trechos),
             "cuidado": partes[pos],
             "datas": datas, "vezes": len(datas) + sum(map(int, VEZES.findall(partes[0]))),
             "arquivo": arquivo, "linha": i,
@@ -457,11 +516,8 @@ def montar_linha(nomes, dia, projeto, aconteceu, cuidado):
         partes = [""] * len(nomes)
         partes[0] = dia
         partes[1] = escapar(projeto)
-        if pos >= 3:
-            pos_aconteceu = next(
-                (i for i in range(2, pos) if "aconteceu" in nomes[i]),
-                pos - 1,
-            )
+        pos_aconteceu = indice_aconteceu(nomes, pos)
+        if pos_aconteceu is not None:
             partes[pos_aconteceu] = escapar(aconteceu)
         partes[pos] = escapar(cuidado)
     return "|" + "|".join(" %s " % p if p else " " for p in partes) + "|"
