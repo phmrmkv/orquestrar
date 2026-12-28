@@ -76,6 +76,40 @@ class CustoTest(unittest.TestCase):
                 self.assertEqual(total["saida"], 7)
                 self.assertEqual(total["peso"], 45)
 
+    def test_id_tardio_entre_arquivos(self):
+        base = os.path.join(self.projeto(), "s1")
+        parcial = dict(resposta(None, entrada=10, saida=3), requestId="r1")
+        final = dict(resposta("m1", entrada=8, saida=7), requestId="r1")
+        for coord, agente in [(parcial, final), (final, parcial)]:
+            with self.subTest(primeiro=coord["message"]["id"]):
+                gravar(base + ".jsonl", [coord])
+                gravar(os.path.join(base, "subagents", "agent-a.jsonl"), [agente])
+                d = self.dados("--sessao", "s1")
+                self.assertEqual(d["total"]["respostas"], 1)
+                self.assertEqual(d["coordenador"]["peso"], 45)
+                self.assertEqual(d["frentes"], [])
+
+    def test_referencias_entre_frentes(self):
+        base = os.path.join(self.projeto(), "s1")
+        gravar(base + ".jsonl", [])
+        sub = os.path.join(base, "subagents")
+        gravar(os.path.join(sub, "agent-a.jsonl"), [dict(resposta(None, entrada=10), uuid="u")])
+        gravar(os.path.join(sub, "agent-b.jsonl"), [dict(resposta(None, entrada=8, saida=7), requestId="r")])
+        gravar(os.path.join(sub, "agent-c.jsonl"), [dict(resposta("m", entrada=9), requestId="r", uuid="u")])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual([f["id"] for f in d["frentes"]], ["a"])
+        self.assertEqual(d["frentes"][0]["peso"], 45)
+        self.assertEqual(d["total"]["respostas"], 1)
+
+    def test_ambiguidade_em_outro_arquivo(self):
+        base = os.path.join(self.projeto(), "s1")
+        gravar(base + ".jsonl", [dict(resposta(mid, saida=n), requestId="r1")
+                                 for mid, n in [(None, 3), ("m1", 7)]])
+        gravar(os.path.join(base, "subagents", "agent-a.jsonl"), [dict(resposta("m2", saida=4), requestId="r1")])
+        d = self.dados("--sessao", "s1")
+        self.assertEqual(d["total"]["respostas"], 3)
+        self.assertEqual(d["total"]["saida"], 14)
+
     def test_uuid_inicial_sem_request_id(self):
         linhas = [dict(resposta(None, entrada=12), uuid="u1"),
                   dict(resposta("m1", saida=4), requestId="r1", uuid="u1")]

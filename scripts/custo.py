@@ -176,16 +176,17 @@ def _maiores(a, b):
     return [max(x, y) for x, y in zip(a, b)]
 
 
-def ler_transcript(caminho, desde, quebradas, descricoes=None):
+def ler_transcript(caminho, desde, quebradas, descricoes=None, *, referencias_da_sessao=None):
     """Devolve ({id da resposta ou referência provisória: (modelo, usage, extras)}, duração em segundos).
 
     `extras` é {posição em usage.iterations: (modelo, usage)} do que o topo não inclui.
 
     A mesma resposta aparece em várias linhas: fica o maior valor de cada campo.
     Se `descricoes` vier, recolhe nela {agentId: descrição} das chamadas de agente.
+    Com `referencias_da_sessao`, registra os IDs e adia a conciliação para o conjunto.
     """
     respostas = {}
-    ids_por_referencia = {}
+    ids_por_referencia = {} if referencias_da_sessao is None else referencias_da_sessao
     primeiro = ultimo = None
     for obj in linhas_json(caminho, quebradas):
         if descricoes is not None:
@@ -227,11 +228,8 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None):
                 valores = _maiores(valores, extras[posicao][1])
             extras[posicao] = (item.get("model") or modelo or "?", valores)
         respostas[chave] = (modelo or "?", novo, extras)
-    # Só ao final sabemos se a referência aponta para uma única resposta.
-    for referencia, ids in ids_por_referencia.items():
-        if referencia in respostas and len(ids) == 1:
-            mid, = ids
-            respostas[mid] = _mesclar_respostas(respostas[mid], respostas.pop(referencia))
+    if referencias_da_sessao is None:
+        _conciliar_referencias({chave: (0, respostas) for chave in respostas}, ids_por_referencia)
     duracao = ultimo - primeiro if primeiro is not None else 0
     return respostas, duracao
 
@@ -297,36 +295,59 @@ def _mesclar_respostas(anterior, nova):
     return (modelo if modelo != "?" else novo_modelo, _maiores(valores, novos_valores), extras)
 
 
+def _conciliar_referencias(donos, ids_por_referencia):
+    # Só depois de ler todos os arquivos sabemos se uma referência é inequívoca.
+    for referencia, ids in ids_por_referencia.items():
+        if referencia not in donos or len(ids) != 1:
+            continue
+        mid, = ids
+        ordem_ref, parciais = donos[referencia]
+        ordem_id, finais = donos[mid]
+        resposta = _mesclar_respostas(finais[mid], parciais.pop(referencia))
+        # Outra referência (uuid ou requestId) pode completar a mesma resposta.
+        if ordem_ref < ordem_id:
+            del finais[mid]
+            donos[mid] = donos[referencia]
+            parciais[mid] = resposta
+        else:
+            finais[mid] = resposta
+
+
 def analisar(caminho, desde=None):
     quebradas = [0]
     pasta_sessao = caminho[:-len(".jsonl")]
     do_coordenador = {}
-    respostas_coord, duracao_coord = ler_transcript(caminho, desde, quebradas, do_coordenador)
-    donos = {chave: respostas_coord for chave in respostas_coord}
+    referencias = {}
+    respostas_coord, duracao_coord = ler_transcript(
+        caminho, desde, quebradas, do_coordenador, referencias_da_sessao=referencias)
+    donos = {chave: (0, respostas_coord) for chave in respostas_coord}
 
     arquivos = sorted(arquivos_de_agentes(pasta_sessao))
     nomes = dict(do_coordenador)
     nomes.update(descricoes_em_disco(pasta_sessao, arquivos, quebradas))
     por_agente = []
-    for arquivo in arquivos:
+    for ordem, arquivo in enumerate(arquivos, 1):
         agente = os.path.basename(arquivo)[len("agent-"):-len(".jsonl")]
-        respostas, duracao = ler_transcript(arquivo, desde, quebradas)
+        respostas, duracao = ler_transcript(arquivo, desde, quebradas, referencias_da_sessao=referencias)
         novas = {}
         for chave, resposta in respostas.items():
             # Cópias posteriores completam os valores no transcript que registrou a resposta primeiro.
             if chave in donos:
-                dono = donos[chave]
+                _, dono = donos[chave]
                 dono[chave] = _mesclar_respostas(dono[chave], resposta)
             else:
                 novas[chave] = resposta
-                donos[chave] = novas
+                donos[chave] = (ordem, novas)
         if novas:
             por_agente.append((agente, novas, duracao))
 
+    _conciliar_referencias(donos, referencias)
     coordenador = somar(respostas_coord.values(), duracao_coord)
     coordenador.update(frente="coordenador", id=None)
     frentes = []
     for agente, respostas, duracao in por_agente:
+        if not respostas:
+            continue
         linha = somar(respostas.values(), duracao)
         texto = " ".join(str(nomes.get(agente) or agente).split())
         linha.update(frente="".join(c for c in texto if c.isprintable()), id=agente)
