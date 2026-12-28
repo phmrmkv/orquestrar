@@ -133,6 +133,44 @@ class EmMassa(unittest.TestCase):
             else:
                 self.assertNotIn("erro", r, texto)
 
+    def test_briefing_com_dois_pontos_nos_parenteses_do_titulo(self):
+        for trecho_antigo, trecho_novo, faltando in (
+                ("OBJETIVO\nx", "OBJETIVO (ex: A): -", ("OBJETIVO",)),
+                ("ÁREA\nx", "ÁREA (nota: 1):", ("ÁREA",)),
+                ("ÁREA\nx", "A\u0301REA (nota: 1): -", ("ÁREA",)),
+                ("OBJETIVO\nx", "OBJETIVO (ex: A): corrigir X", ()),
+                ("OBJETIVO\nx", "OBJETIVO (ex: A)\ncorrigir X", ()),
+                ("OBJETIVO\nx", "OBJETIVO (ex: A):\ncorrigir X", ()),
+                ("ÁREA\nx", "A\u0301REA (nota: 1): src/a.py", ())):
+            texto = BRIEFING.replace(trecho_antigo, trecho_novo)
+            r = massa(["a"], briefing=texto)
+            cheios = gancho.itens_preenchidos(texto)
+            pelo_gancho = [t for n, (_, t, _) in enumerate(gancho.ITENS) if t in CAMPOS and n not in cheios]
+            self.assertCountEqual(pelo_gancho, faltando, trecho_novo)
+            if faltando:
+                self.assertEqual(r.get("erro"), "Briefing incompleto. Falta: " + ", ".join(faltando), trecho_novo)
+                self.assertEqual(r["chamadas"], [])
+            else:
+                self.assertNotIn("erro", r, trecho_novo)
+
+    def test_briefing_com_parenteses_fullwidth_no_titulo(self):
+        for trecho_antigo, trecho_novo, faltando in (
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09: -", ("OBJETIVO",)),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09\uff1a -", ("OBJETIVO",)),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09: <uma frase: o que existe no fim e para quê>", ("OBJETIVO",)),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09: corrigir X", ()),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09\uff1a corrigir X", ())):
+            texto = BRIEFING.replace(trecho_antigo, trecho_novo)
+            r = massa(["a"], briefing=texto)
+            cheios = gancho.itens_preenchidos(texto)
+            pelo_gancho = [t for n, (_, t, _) in enumerate(gancho.ITENS) if t in CAMPOS and n not in cheios]
+            self.assertCountEqual(pelo_gancho, faltando, trecho_novo)
+            if faltando:
+                self.assertEqual(r.get("erro"), "Briefing incompleto. Falta: " + ", ".join(faltando), trecho_novo)
+                self.assertEqual(r["chamadas"], [])
+            else:
+                self.assertNotIn("erro", r, trecho_novo)
+
     def test_agente_sem_resposta_aparece_no_log(self):
         r = massa(["a", "b"], {"fazer: b": entrega()})
         self.assertIn("fazer: a falhou: sem resposta", r["avisos"])

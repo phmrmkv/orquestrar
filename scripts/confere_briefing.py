@@ -53,6 +53,8 @@ TITULO = re.compile(
     r"^(?:%s)\s*(?:\([^)]*\))?\s*(?::(?P<valor>.*))?$"
     % "|".join("(?P<i%d>%s)" % (n, titulo) for n, titulo in enumerate(TITULOS))
 )
+# Valor após o ":" do título no texto original, ignorando ":" dentro de "(...)".
+VALOR_TITULO = re.compile(r"^[^(:]*(?:\([^)]*\))?\s*:(.*)$")
 
 # O que pode vir antes do título: "#", "1.", "1)", "-" e "*".
 PREFIXO = re.compile(r"^(?:(?:#+|\d{1,2}[.)]|[-*])\s*)*")
@@ -116,7 +118,11 @@ def itens_preenchidos(briefing):
 
         if achado:
             marcador = prefixo.strip().strip("#").strip() != ""
-            valor = limpo.partition(":")[2] if achado.group("valor") else ""
+            valor_achado = (
+                VALOR_TITULO.match(unicodedata.normalize("NFKC", limpo))
+                if achado.group("valor") else None
+            )
+            valor = valor_achado.group(1) if valor_achado else ""
             # Item de lista como "- Área: vendas" dentro de um campo pode ser
             # conteúdo dele: na dúvida, conta para os dois.
             if (atual is not None and marcador and not em_lista

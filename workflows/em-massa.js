@@ -36,6 +36,7 @@ const DO_MODELO = new Set([
   'Pare e relate após <N> chamadas, após 2 tentativas sem avanço ou se o trabalho for maior que o descrito.',
 ])
 const TITULO = /^(objetivo|contexto|area|ja descartado|criterios? de aceit(?:e|acao)|orcamento|relatorio|cuidados)\s*(?:\([^)]*\))?\s*(?::(.*))?$/
+const VALOR_TITULO = /^[^(:]*(?:\([^)]*\))?\s*:(.*)$/
 const semAcento = texto => texto.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 const temConteudo = texto => !DO_MODELO.has(texto.trim()) && /[\p{L}\p{N}]/u.test(texto)
 // "criterios de aceitacao" e "criterio de aceite" são o mesmo campo.
@@ -52,7 +53,7 @@ const preenchidos = texto => {
     const achado = semAcento(limpo).match(TITULO)
     if (achado) {
       const marcador = prefixo.trim().replace(/^#+|#+$/g, '').trim() !== ''
-      const valor = achado[2] ? limpo.slice(limpo.indexOf(':') + 1) : ''
+      const valor = achado[2] ? (limpo.normalize('NFKC').match(VALOR_TITULO)?.[1] ?? '') : ''
       // "- Área: vendas" dentro de um campo pode ser conteúdo dele: na dúvida, conta para os dois.
       if (atual && marcador && !emLista && limpo !== limpo.toUpperCase() && temConteudo(valor)) campos.add(atual)
       atual = campo(achado[1])

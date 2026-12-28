@@ -164,12 +164,21 @@ def colunas(cabecalho):
     return [re.sub(r"[*_`]", "", normalizar(v)).strip() for v in valores(cabecalho)]
 
 
-def mapear(linhas):
-    """Onde estão as lições num Markdown (linhas sem o fim de linha).
+def indice_cuidado(nomes):
+    """Índice da coluna Cuidado no cabeçalho, ou None quando é a última."""
+    candidatas = list(enumerate(nomes[2:], 2))
+    idx = (
+        next((i for i, n in candidatas if n in ("cuidado", "cuidados")), None)
+        or next((i for i, n in candidatas if re.match(r"^cuidados?\b", n)), None)
+        or next((i for i, n in candidatas if "cuidado" in n), None)
+    )
+    if idx is None or idx == len(nomes) - 1:
+        return None
+    return idx
 
-    Devolve (índices das linhas de lição, índice do separador da tabela que
-    recebe as novas ou None, se o texto termina com um bloco de código aberto).
-    """
+
+def _mapear(linhas):
+    """Tabelas de lições num Markdown: (lidas, datadas, bloco_aberto)."""
     tabelas, cerca, nomes = [], "", None  # tabelas: (nomes, separador, linhas)
     for i, linha in enumerate(linhas):
         achada = CERCA.match(linha)
@@ -195,24 +204,38 @@ def mapear(linhas):
         elif nomes and len(celulas(linha)) >= 4:
             tabelas[-1][2].append(i)
     # Data na primeira coluna não basta: um histórico de versões também tem.
-    com_cuidado = [t for t in tabelas if any("cuidado" in nome for nome in t[0][1:])]
+    com_cuidado = [t for t in tabelas if any("cuidado" in nome for nome in t[0][2:])]
     datadas = ([t for t in com_cuidado if t[0][0] == "data"]
                or [t for t in tabelas if t[0][:2] == ["data", "projeto"]][:1])
     lidas = datadas + [t for t in com_cuidado if t[0][0] == "vezes"]
+    return lidas, datadas, bool(cerca)
+
+
+def mapear(linhas):
+    """Onde estão as lições num Markdown (linhas sem o fim de linha).
+
+    Devolve (índices das linhas de lição, índice do separador da tabela que
+    recebe as novas ou None, se o texto termina com um bloco de código aberto).
+    """
+    lidas, datadas, aberto = _mapear(linhas)
     return (sorted(i for t in lidas for i in t[2]),
-            datadas[0][1] if datadas else None, bool(cerca))
+            datadas[0][1] if datadas else None, aberto)
 
 
 def extrair(texto, arquivo):
     """Todas as lições de um texto Markdown."""
     linhas = [linha.rstrip("\r") for linha in texto.split("\n")]
+    lidas = _mapear(linhas)[0]
+    entradas = sorted((i, indice_cuidado(t[0])) for t in lidas for i in t[2])
     licoes = []
-    for i in mapear(linhas)[0]:
+    for i, col_cuidado in entradas:
         partes = valores(linhas[i])
+        pos = len(partes) - 1 if col_cuidado is None else min(col_cuidado, len(partes) - 1)
         datas = datas_de(partes[0])
         licoes.append({
             "data": partes[0], "projeto": partes[1],
-            "aconteceu": " | ".join(partes[2:-1]), "cuidado": partes[-1],
+            "aconteceu": " | ".join(p for p in partes[2:pos] if p),
+            "cuidado": partes[pos],
             "datas": datas, "vezes": len(datas) + sum(map(int, VEZES.findall(partes[0]))),
             "arquivo": arquivo, "linha": i,
         })
@@ -416,6 +439,34 @@ def gravar(caminho, dados):
             insistir(os.remove, temporario)
 
 
+def tabela_destino(dados):
+    """Cabeçalho (nomes normalizados) da primeira tabela de Data, ou None."""
+    linhas = [bruta.decode("utf-8").lstrip("\ufeff").rstrip("\r\n")
+              for bruta in dados.splitlines(True)]
+    _, datadas, _ = _mapear(linhas)
+    return datadas[0][0] if datadas else None
+
+
+def montar_linha(nomes, dia, projeto, aconteceu, cuidado):
+    """Monta a linha Markdown alinhada ao cabeçalho da tabela destino."""
+    if not nomes:
+        partes = [dia, escapar(projeto), escapar(aconteceu), escapar(cuidado)]
+    else:
+        col = indice_cuidado(nomes)
+        pos = len(nomes) - 1 if col is None else col
+        partes = [""] * len(nomes)
+        partes[0] = dia
+        partes[1] = escapar(projeto)
+        if pos >= 3:
+            pos_aconteceu = next(
+                (i for i in range(2, pos) if "aconteceu" in nomes[i]),
+                pos - 1,
+            )
+            partes[pos_aconteceu] = escapar(aconteceu)
+        partes[pos] = escapar(cuidado)
+    return "|" + "|".join(" %s " % p if p else " " for p in partes) + "|"
+
+
 def inserir(dados, nova):
     """Põe a linha no topo da primeira tabela de lições, sem mexer no resto."""
     fim_de_linha = b"\r\n" if b"\r\n" in dados else b"\n"
@@ -586,7 +637,6 @@ def nova(args):
     if e_da_skill(destino):
         raise Falha("Este arquivo vem com a skill e não pode ser alterado. "
                     "Use um arquivo seu em --arquivo.")
-    linha = "| %s |" % " | ".join([dia] + [escapar(c) for c in campos])
     with trancar(destino):  # só agora lê: outra sessão pode ter acabado de gravar
         existe = os.path.exists(destino)
         consultar = [] if args.mesmo_assim else [destino] + ([] if args.arquivo else ambiente)
@@ -599,6 +649,9 @@ def nova(args):
             else:
                 dados = "\n".join(("# Lições de orquestração", "") + CABECALHO + ("",))
                 dados = dados.encode("utf-8")
+            linha = montar_linha(
+                tabela_destino(dados), dia, args.projeto, args.aconteceu, args.cuidado
+            )
             gravar(destino, inserir(dados, linha.encode("utf-8")))
     if igual:
         print("Já existe uma lição muito parecida, nada foi gravado:")
