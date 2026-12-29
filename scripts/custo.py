@@ -500,7 +500,7 @@ def tabela(dados):
     if ambiguos:
         quantidade = "1 grupo de registros" if ambiguos == 1 else "%d grupos de registros" % ambiguos
         saida.append("A estimativa conta à parte %s com referências a mais de uma resposta. "
-                     "O total pode incluir uso em duplicidade." % quantidade)
+                     "O total pode contar o mesmo uso duas vezes ou deixar parte dele de fora." % quantidade)
     sem_id = dados["linhas_sem_identificador"]
     if sem_id:
         quantidade = "1 linha sem identificador" if sem_id == 1 else "%d linhas sem identificador" % sem_id

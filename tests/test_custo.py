@@ -233,6 +233,7 @@ class CustoTest(unittest.TestCase):
                 texto = self.rodar("--sessao", "s1")
                 self.assertEqual(texto.returncode, 0, texto.stderr)
                 self.assertEqual("mais de uma resposta" in texto.stdout, quantidade > 0)
+                self.assertEqual("deixar parte dele de fora" in texto.stdout, quantidade > 0)
                 if quantidade:
                     aviso = "1 grupo de registros" if quantidade == 1 else "2 grupos de registros"
                     self.assertIn(aviso, texto.stdout)
@@ -596,6 +597,25 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["total"]["saida"], 10)
         self.assertEqual(d["coordenador"]["duracao_s"], 60)
         self.assertEqual(d["linhas_sem_data_ignoradas"], 0)
+
+    def test_desde_avisa_quando_uma_ponte_antiga_pode_reduzir_a_estimativa(self):
+        corte = datetime(2030, 1, 15, 12, 10, tzinfo=timezone.utc).astimezone()
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [
+            dict(resposta("m", 1), requestId="r"),
+            dict(resposta("n", 2), uuid="u"),
+            dict(resposta(None, 3), requestId="r", uuid="u"),
+            dict(resposta(None, 10, saida=10), requestId="r"),
+            dict(resposta(None, 11, saida=20), uuid="u"),
+        ])
+        args = ("--sessao", "s1", "--desde", corte.strftime("%Y-%m-%dT%H:%M"))
+        d = self.dados(*args)
+        self.assertEqual(d["grupos_ambiguos"], 1)
+        self.assertEqual(d["total"]["respostas"], 1)
+        self.assertEqual(d["total"]["saida"], 20)
+        texto = self.rodar(*args)
+        self.assertEqual(texto.returncode, 0, texto.stderr)
+        self.assertIn("1 grupo de registros", texto.stdout)
+        self.assertIn("O total pode contar o mesmo uso duas vezes ou deixar parte dele de fora.", texto.stdout)
 
     def test_desde_em_hora_local(self):
         base = os.path.join(self.projeto(), "s1")
