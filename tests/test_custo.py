@@ -555,6 +555,48 @@ class CustoTest(unittest.TestCase):
         self.assertEqual(d["total"]["saida"], 10)
         self.assertEqual(d["linhas_sem_data_ignoradas"], 1)
 
+    def test_desde_usa_apenas_os_vinculos_anteriores_ao_corte(self):
+        base = os.path.join(self.projeto(), "s1")
+        corte = datetime(2030, 1, 15, 12, 10, tzinfo=timezone.utc).astimezone()
+        parcial = dict(resposta(None, 10, saida=5), requestId="r")
+        final = resposta("m", 11, saida=100)
+        por_uuid = dict(resposta(None, 11, saida=12), uuid="u")
+        anterior = resposta("m", 1, modelo="ignorado", entrada=-1, saida=999)
+        ponte = dict(anterior, requestId="r")
+        outra = dict(resposta(None, 1, saida=888), requestId="r", uuid="u")
+        for locais, remotas, saida, duracao in [
+                ([parcial, final, ponte], [], 100, 60),
+                ([ponte, final], [parcial], 100, 0),
+                ([parcial], [final, ponte], 100, 0),
+                ([parcial, outra], [por_uuid], 12, 0),
+                ([parcial, ponte], [por_uuid, dict(anterior, uuid="u")], 12, 0)]:
+            with self.subTest(locais=locais, remotas=remotas):
+                gravar(base + ".jsonl", locais)
+                gravar(os.path.join(base, "subagents", "agent-a.jsonl"), remotas)
+                d = self.dados("--sessao", "s1", "--desde", corte.strftime("%Y-%m-%dT%H:%M"))
+                self.assertEqual(d["total"]["respostas"], 1)
+                self.assertEqual(d["total"]["saida"], saida)
+                self.assertEqual(d["total"]["entrada"], 10)
+                self.assertEqual(d["coordenador"]["modelo"], "opus-x")
+                self.assertEqual(d["coordenador"]["duracao_s"], duracao)
+                self.assertEqual(d["frentes"], [])
+                self.assertEqual(d["linhas_sem_data_ignoradas"], 0)
+                self.assertEqual(d["contagens_invalidas"], 0)
+
+    def test_desde_referencia_reutilizada_antes_do_corte_continua_ambigua(self):
+        corte = datetime(2030, 1, 15, 12, 10, tzinfo=timezone.utc).astimezone()
+        gravar(os.path.join(self.projeto(), "s1.jsonl"), [
+            dict(resposta("n", 1, saida=999), requestId="r"),
+            dict(resposta(None, 10, saida=3), requestId="r"),
+            dict(resposta("m", 11, saida=7), requestId="r"),
+        ])
+        d = self.dados("--sessao", "s1", "--desde", corte.strftime("%Y-%m-%dT%H:%M"))
+        self.assertEqual(d["grupos_ambiguos"], 1)
+        self.assertEqual(d["total"]["respostas"], 2)
+        self.assertEqual(d["total"]["saida"], 10)
+        self.assertEqual(d["coordenador"]["duracao_s"], 60)
+        self.assertEqual(d["linhas_sem_data_ignoradas"], 0)
+
     def test_desde_em_hora_local(self):
         base = os.path.join(self.projeto(), "s1")
         gravar(base + ".jsonl", [resposta("m1", 0), resposta("m2", 30)])

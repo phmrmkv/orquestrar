@@ -212,9 +212,8 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *,
             if isinstance(retorno, dict) and _texto(retorno.get("agentId")) and _texto(retorno.get("description")):
                 descricoes[retorno["agentId"]] = retorno["description"]
         quando = instante(obj.get("timestamp"))
-        if desde is not None and quando is not None and quando < desde:
-            continue
-        if quando is not None:
+        no_recorte = desde is None or (quando is not None and quando >= desde)
+        if no_recorte and quando is not None:
             primeiro = quando if primeiro is None else min(primeiro, quando)
             ultimo = quando if ultimo is None else max(ultimo, quando)
         msg = obj.get("message")
@@ -234,9 +233,9 @@ def ler_transcript(caminho, desde, quebradas, descricoes=None, *,
         elif referencias:
             # Cópias da mesma parcial podem trazer referências adicionais.
             refs_parciais.setdefault(referencias[0], set()).update(referencias)
-        if desde is not None and quando is None:
-            # Só os vínculos identificam cópias no recorte. O uso sem data fica fora.
-            if sem_data is not None:
+        if not no_recorte:
+            # A cópia fora do recorte só identifica vínculos. Não traz uso ou duração.
+            if quando is None and sem_data is not None:
                 sem_data[0] += 1
             continue
         novo = _valores(uso, invalidas)
@@ -339,7 +338,7 @@ def _agrupar_parciais(donos, refs_parciais):
     # A primeira ocorrência continua dona do grupo, independentemente da busca.
     grupos = {}
     primeira = {}
-    # Vínculos sem data podem ligar grupos, mas só uma linha no recorte pode ser dona.
+    # Vínculos fora do recorte podem unir grupos, mas só uma linha nele pode ser dona.
     for chave in donos:
         if chave not in refs_parciais:
             continue
@@ -373,7 +372,7 @@ def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
         mid, = ids
         ordem_ref, parciais = donos[referencia]
         if mid not in donos:
-            # O ID só apareceu sem data. A primeira parcial datada passa a representá-lo.
+            # O ID só apareceu fora do recorte. A primeira parcial incluída o representa.
             parciais[mid] = parciais.pop(referencia)
             donos[mid] = donos[referencia]
             continue
