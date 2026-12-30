@@ -21,7 +21,8 @@ BRIEFING = "\n".join(t + "\nx" for t in (
 
 def rodar(nome, args, respostas=None, demoras=None):
     r = subprocess.run(
-        ["node", os.path.join(AQUI, "roda_roteiro.mjs"), os.path.join(ROTEIROS, nome)],
+        ["node", "--max-old-space-size=512", os.path.join(AQUI, "roda_roteiro.mjs"),
+         os.path.join(ROTEIROS, nome)],
         input=json.dumps({"args": args, "respostas": respostas or {}, "demoras": demoras or {}}),
         capture_output=True, encoding="utf-8", timeout=60)
     if r.returncode:
@@ -40,6 +41,47 @@ def veredito(id, resultado, motivo="vi"):
 def massa(itens, respostas=None, demoras=None, **troca):
     args = dict({"itens": itens, "briefing": BRIEFING, "agente": "x"}, **troca)
     return rodar("em-massa.js", args, respostas, demoras)
+
+
+MASSA_LIMPO = r"""
+const fs = require('node:fs')
+const vm = require('node:vm')
+const fonte = fs.readFileSync(process.argv[1], 'utf8').replace(/^export const meta/m, 'const meta')
+const casos = JSON.parse(fs.readFileSync(0, 'utf8'))
+async function rodar(args) {
+  const chamadas = []
+  const contexto = {
+    args,
+    agent: async (_, { label }) => {
+      chamadas.push(label)
+      return label.startsWith('fazer:')
+        ? { estado: 'PRONTO', mudou: 'arquivo:1', prova: 'cumpre', divergencias: 'nada' }
+        : { vereditos: [] }
+    },
+    parallel: tarefas => Promise.all(tarefas.map(tarefa => tarefa())),
+    log() {},
+  }
+  try {
+    await vm.runInNewContext('(async () => {\n' + fonte + '\n})()', contexto)
+    return { chamadas }
+  } catch (erro) {
+    return { erro: erro.message, chamadas }
+  }
+}
+Promise.all(casos.map(rodar)).then(saidas => console.log(JSON.stringify(saidas)))
+"""
+
+
+def massa_sem_process(casos):
+    args = [dict({"itens": itens, "briefing": BRIEFING, "agente": "x"}, **opcoes)
+            for itens, opcoes in casos]
+    r = subprocess.run(
+        ["node", "--max-old-space-size=512", "-e", MASSA_LIMPO,
+         os.path.join(ROTEIROS, "em-massa.js")],
+        input=json.dumps(args), capture_output=True, encoding="utf-8", timeout=60)
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
 
 
 def ler(*partes):
@@ -115,6 +157,77 @@ class EmMassa(unittest.TestCase):
             self.assertNotIn("erro", massa([a, b]), (a, b))
         self.assertNotIn("erro", massa([{"id": 1, "arquivos": ["src", "src/a.css"]}]))
 
+    def test_caminhos_relativos_e_absolutos_sao_comparados(self):
+        pasta = os.getcwd()
+        arquivo = os.path.join(pasta, "src", "a.css")
+        casos = [("src/a.css", arquivo), ("src", arquivo), (".", arquivo),
+                 ("../" + os.path.basename(pasta), arquivo),
+                 ("src\\a.css", arquivo.replace("\\", "/").upper())]
+        drive, sem_drive = os.path.splitdrive(arquivo)
+        if drive.endswith(":"):
+            casos.append((sem_drive.replace("\\", "/"), arquivo))
+        for a, b in casos:
+            with self.subTest(a=a, b=b):
+                r = massa([{"id": "um", "arquivos": [a]}, {"id": "dois", "arquivos": [b]}])
+                self.assertEqual(r.get("erro"), f'"{b}" aparece em dois itens (um e dois). '
+                                                "Junte os dois num item só.")
+                self.assertEqual(r["chamadas"], [])
+        self.assertNotIn("erro", massa(["src/a", os.path.join(pasta, "src", "ab.css")]))
+
+    def test_caminhos_no_sandbox_sem_process(self):
+        casos = (
+            ({}, "README.md", "C:/proj/README.md", True),
+            ({}, "src", "C:/proj/src/a.css", True),
+            ({}, ".", "C:/proj/x", True),
+            ({}, "x", "C:x", True),
+            ({}, "C:", "C:/x", True),
+            ({}, "C:../x", "C:x", False),
+            ({}, "C:x", "F:/x", False),
+            ({"pasta": "F:/proj/app"}, "C:", "C:/x", True),
+            ({"pasta": "F:/proj/app"}, "C:x", "x", False),
+            ({"pasta": "F:/proj/app"}, "C:../x", "C:x", False),
+            ({"pasta": "F:/proj/app"}, "F:../x", "F:/proj/x", True),
+            ({"pasta": "F:/proj/app"}, "x", "//?/F:/proj/app/x", True),
+            ({"pasta": "F:/proj/app"}, "x", "F:/outro/x", False),
+            ({"pasta": "/proj/app"}, "src", "/proj/app/src/a.css", True),
+            ({"pasta": "/proj/app"}, "src", "/outro/src/a.css", False),
+            ({"pasta": r"\\srv\share\app"}, "x", "//?/UNC/SRV/share/app/x", True),
+            ({"pasta": "//?/UNC/srv/share/app"}, "x", "//srv/outro/app/x", False),
+            ({"pasta": "//?/F:/proj/app"}, "x", "F:/proj/app/x", True),
+        )
+        entradas = [(opcoes, a, b, conflito) for opcoes, primeiro, segundo, conflito in casos
+                    for a, b in ((primeiro, segundo), (segundo, primeiro))]
+        saidas = massa_sem_process([([a, b], opcoes) for opcoes, a, b, _ in entradas])
+        self.assertEqual(len(saidas), len(entradas))
+        for (opcoes, a, b, conflito), resultado in zip(entradas, saidas):
+            with self.subTest(opcoes=opcoes, a=a, b=b):
+                if conflito:
+                    self.assertEqual(resultado, {
+                        "erro": f'"{b}" aparece em dois itens ({a} e {b}). Junte os dois num item só.',
+                        "chamadas": [],
+                    })
+                else:
+                    self.assertEqual(resultado["chamadas"], [f"fazer: {a}", f"fazer: {b}", "conferir: lote 1"])
+                    self.assertNotIn("erro", resultado)
+
+    def test_pasta_invalida_no_sandbox_e_recusada_antes_dos_agentes(self):
+        pastas = ("", "  ", ".", "proj/app", "C:", "C:proj", "//srv", "//?/F:", None, 7, [])
+        saidas = massa_sem_process([(["arquivo"], {"pasta": pasta}) for pasta in pastas])
+        self.assertEqual(len(saidas), len(pastas))
+        for pasta, resultado in zip(pastas, saidas):
+            with self.subTest(pasta=pasta):
+                self.assertEqual(resultado, {
+                    "erro": "args.pasta precisa ser um caminho absoluto não vazio",
+                    "chamadas": [],
+                })
+
+    def test_pasta_explicita_tem_precedencia_sobre_cwd(self):
+        pasta = os.path.join(os.getcwd(), "outra-pasta")
+        arquivo = os.path.join(pasta, "x")
+        r = massa(["x", arquivo], pasta=pasta)
+        self.assertIn("dois itens", r.get("erro", ""))
+        self.assertEqual(r["chamadas"], [])
+
     def test_briefing_segue_a_regra_do_gancho(self):
         so_titulos = " ".join(CAMPOS)
         linhas_soltas = "\n".join(CAMPOS)
@@ -132,6 +245,44 @@ class EmMassa(unittest.TestCase):
                 self.assertEqual(r["chamadas"], [])
             else:
                 self.assertNotIn("erro", r, texto)
+
+    def test_briefing_com_dois_pontos_nos_parenteses_do_titulo(self):
+        for trecho_antigo, trecho_novo, faltando in (
+                ("OBJETIVO\nx", "OBJETIVO (ex: A): -", ("OBJETIVO",)),
+                ("ÁREA\nx", "ÁREA (nota: 1):", ("ÁREA",)),
+                ("ÁREA\nx", "A\u0301REA (nota: 1): -", ("ÁREA",)),
+                ("OBJETIVO\nx", "OBJETIVO (ex: A): corrigir X", ()),
+                ("OBJETIVO\nx", "OBJETIVO (ex: A)\ncorrigir X", ()),
+                ("OBJETIVO\nx", "OBJETIVO (ex: A):\ncorrigir X", ()),
+                ("ÁREA\nx", "A\u0301REA (nota: 1): src/a.py", ())):
+            texto = BRIEFING.replace(trecho_antigo, trecho_novo)
+            r = massa(["a"], briefing=texto)
+            cheios = gancho.itens_preenchidos(texto)
+            pelo_gancho = [t for n, (_, t, _) in enumerate(gancho.ITENS) if t in CAMPOS and n not in cheios]
+            self.assertCountEqual(pelo_gancho, faltando, trecho_novo)
+            if faltando:
+                self.assertEqual(r.get("erro"), "Briefing incompleto. Falta: " + ", ".join(faltando), trecho_novo)
+                self.assertEqual(r["chamadas"], [])
+            else:
+                self.assertNotIn("erro", r, trecho_novo)
+
+    def test_briefing_com_parenteses_fullwidth_no_titulo(self):
+        for trecho_antigo, trecho_novo, faltando in (
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09: -", ("OBJETIVO",)),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09\uff1a -", ("OBJETIVO",)),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09: <uma frase: o que existe no fim e para quê>", ("OBJETIVO",)),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09: corrigir X", ()),
+                ("OBJETIVO\nx", "OBJETIVO\uff08ex: A\uff09\uff1a corrigir X", ())):
+            texto = BRIEFING.replace(trecho_antigo, trecho_novo)
+            r = massa(["a"], briefing=texto)
+            cheios = gancho.itens_preenchidos(texto)
+            pelo_gancho = [t for n, (_, t, _) in enumerate(gancho.ITENS) if t in CAMPOS and n not in cheios]
+            self.assertCountEqual(pelo_gancho, faltando, trecho_novo)
+            if faltando:
+                self.assertEqual(r.get("erro"), "Briefing incompleto. Falta: " + ", ".join(faltando), trecho_novo)
+                self.assertEqual(r["chamadas"], [])
+            else:
+                self.assertNotIn("erro", r, trecho_novo)
 
     def test_agente_sem_resposta_aparece_no_log(self):
         r = massa(["a", "b"], {"fazer: b": entrega()})
@@ -268,6 +419,24 @@ class EmMassa(unittest.TestCase):
             r = rodar("em-massa.js", dict(bom, **troca))
             self.assertIn(trecho, r.get("erro", ""), troca)
             self.assertEqual(r["chamadas"], [], "não pode gastar antes de recusar")
+
+    def test_recusa_itens_invalidos_antes_de_qualquer_agente(self):
+        for item, trecho in (
+                ("", "lista de caminhos"),
+                (" \t", "lista de caminhos"),
+                (None, "caminho ou um objeto"),
+                (123, "caminho ou um objeto"),
+                (True, "caminho ou um objeto"),
+                (["b"], "caminho ou um objeto"),
+                ({}, "lista de caminhos"),
+                ({"arquivos": [""]}, "lista de caminhos"),
+                ({"arquivos": "   "}, "lista de caminhos"),
+                ({"arquivos": ["b", None]}, "lista de caminhos")):
+            with self.subTest(item=item):
+                r = massa(["a", item])
+                self.assertIn("Item 2", r.get("erro", ""))
+                self.assertIn(trecho, r["erro"])
+                self.assertEqual(r["chamadas"], [])
 
 
 ACHADO = {"titulo": "t", "arquivo": "a.js", "linha": 3, "caso": "c", "gravidade": "baixa"}

@@ -159,17 +159,77 @@ def datas_de(celula):
     return achadas
 
 
+def _normalizar_coluna(texto):
+    return " ".join(re.sub(r"[*_`]", "", normalizar(texto)).split())
+
+
 def colunas(cabecalho):
-    """Nomes das colunas sem negrito, crase, acento nem caixa."""
-    return [re.sub(r"[*_`]", "", normalizar(v)).strip() for v in valores(cabecalho)]
+    """Nomes das colunas sem negrito, crase, acento, espacos repetidos nem caixa."""
+    return [_normalizar_coluna(v) for v in valores(cabecalho)]
 
 
-def mapear(linhas):
-    """Onde estão as lições num Markdown (linhas sem o fim de linha).
+_TERMO_EVENTO = (
+    r"(?:erros?|causas?|problemas?|falhas?|motivos?|incidentes?|acontecimentos?|"
+    r"ocorrencias?|sintomas?|efeitos?|defeitos?|bugs?|quebras?|regressao|regressoes|"
+    r"(?:o )?que (?:aconteceu|ocorreu|houve|deu errado))"
+)
+_DESCRITOR_EVENTO = (
+    r"(?:descricao|descricoes|resumos?|relatos?|detalhes?|detalhamentos?|"
+    r"mensagem|mensagens|textos?|contextos?|explicacao|explicacoes|"
+    r"observacao|observacoes|notas?|historicos?|cenarios?)"
+)
+_COLUNA_ACONTECEU = re.compile(
+    r"^(?:o )?que (?:aconteceu|ocorreu|houve|deu errado)\b"
+    r"|^(?:aconteceu|ocorreu|houve|deu errado)\??$"
+)
+_COLUNA_EVENTO = re.compile(
+    rf"^(?:{_TERMO_EVENTO}\b(?!\s+(?:ids?|codigos?|numeros?|status|urls?|links?|datas?)\b)"
+    rf"|{_DESCRITOR_EVENTO}\s+(?:d[eao]s?|sobre)\s+{_TERMO_EVENTO}\b)"
+)
+_PREFIXO_METADADO = re.compile(
+    r"^(?:status|estados?|situacao|situacoes|ids?|codigos?|numeros?|datas?|dias?|horas?|horarios?|prazos?|"
+    r"quando|onde|locais|local|arquivos?|modulos?|ambientes?|versao|versoes|origens|origem|fontes?|"
+    r"etapas?|fases?|sprints?|donos?|autor(?:es)?|responsaveis|responsavel|quem|equipes?|times?|areas?|"
+    r"links?|urls?|uris?|refs?|referencias?|tickets?|cards?|chamados?|issues?|prs?|commits?|branches?|ramos?|"
+    r"severidades?|gravidades?|prioridades?|impactos?|riscos?|categorias?|tipos?|classes?|tags?|nivel|niveis)\b"
+    r"|^(?:registrad[oa]s?|detectad[oa]s?|identificad[oa]s?|reportad[oa]s?|relatad[oa]s?|"
+    r"vist[oa]s?|criad[oa]s?|abert[oa]s?|fechad[oa]s?|resolvid[oa]s?|corrigid[oa]s?|"
+    r"revisad[oa]s?|validad[oa]s?|publicad[oa]s?)\s+(?:em|no|na|nos|nas|quando|onde|por|pelo|pela)\b"
+    r"|^(?:aconteceu|ocorreu|houve|falhou|quebrou)\s+(?:(?:quando|onde|por|pelo|pela)\b|em(?:\s*\([^)]*\))?\??$)"
+)
 
-    Devolve (índices das linhas de lição, índice do separador da tabela que
-    recebe as novas ou None, se o texto termina com um bloco de código aberto).
-    """
+
+def indice_cuidado(nomes):
+    """Índice da coluna Cuidado no cabeçalho, ou None quando é a última."""
+    norm = [_normalizar_coluna(n) for n in nomes]
+    candidatas = list(enumerate(norm[2:], 2))
+    idx = (
+        next((i for i, n in candidatas if n in ("cuidado", "cuidados")), None)
+        or next((i for i, n in candidatas if re.match(r"^cuidados?\b", n)), None)
+        or next((i for i, n in candidatas if "cuidado" in n), None)
+    )
+    if idx is None or idx == len(norm) - 1:
+        return None
+    return idx
+
+
+def indice_aconteceu(nomes, pos):
+    """Índice da coluna de acontecimento/erro fora de Cuidado, ou None se não houver."""
+    norm = [_normalizar_coluna(n) for n in nomes]
+    livres = [i for i in range(2, len(norm)) if i != pos and not _PREFIXO_METADADO.match(norm[i])]
+    if not livres:
+        return None
+    por_nome = next((i for i in livres if _COLUNA_ACONTECEU.match(norm[i])), None)
+    if por_nome is not None:
+        return por_nome
+    por_termo = next((i for i in livres if _COLUNA_EVENTO.match(norm[i])), None)
+    if por_termo is not None:
+        return por_termo
+    return next((i for i in reversed(livres) if i < pos), None)
+
+
+def _mapear(linhas):
+    """Tabelas de lições num Markdown: (lidas, datadas, bloco_aberto)."""
     tabelas, cerca, nomes = [], "", None  # tabelas: (nomes, separador, linhas)
     for i, linha in enumerate(linhas):
         achada = CERCA.match(linha)
@@ -195,24 +255,46 @@ def mapear(linhas):
         elif nomes and len(celulas(linha)) >= 4:
             tabelas[-1][2].append(i)
     # Data na primeira coluna não basta: um histórico de versões também tem.
-    com_cuidado = [t for t in tabelas if any("cuidado" in nome for nome in t[0][1:])]
+    com_cuidado = [t for t in tabelas if any("cuidado" in nome for nome in t[0][2:])]
     datadas = ([t for t in com_cuidado if t[0][0] == "data"]
                or [t for t in tabelas if t[0][:2] == ["data", "projeto"]][:1])
     lidas = datadas + [t for t in com_cuidado if t[0][0] == "vezes"]
+    return lidas, datadas, bool(cerca)
+
+
+def mapear(linhas):
+    """Onde estão as lições num Markdown (linhas sem o fim de linha).
+
+    Devolve (índices das linhas de lição, índice do separador da tabela que
+    recebe as novas ou None, se o texto termina com um bloco de código aberto).
+    """
+    lidas, datadas, aberto = _mapear(linhas)
     return (sorted(i for t in lidas for i in t[2]),
-            datadas[0][1] if datadas else None, bool(cerca))
+            datadas[0][1] if datadas else None, aberto)
 
 
 def extrair(texto, arquivo):
     """Todas as lições de um texto Markdown."""
     linhas = [linha.rstrip("\r") for linha in texto.split("\n")]
+    lidas = _mapear(linhas)[0]
+    entradas = sorted((i, t[0], indice_cuidado(t[0])) for t in lidas for i in t[2])
     licoes = []
-    for i in mapear(linhas)[0]:
+    for i, nomes, col_cuidado in entradas:
         partes = valores(linhas[i])
+        pos = len(partes) - 1 if col_cuidado is None else min(col_cuidado, len(partes) - 1)
+        trechos = [
+            partes[j]
+            for j in range(2, pos)
+            if partes[j] and (j >= len(nomes) or not _PREFIXO_METADADO.match(nomes[j]))
+        ]
+        pos_ac = indice_aconteceu(nomes, pos)
+        if pos_ac is not None and pos < pos_ac < len(partes) and partes[pos_ac]:
+            trechos.append(partes[pos_ac])
         datas = datas_de(partes[0])
         licoes.append({
             "data": partes[0], "projeto": partes[1],
-            "aconteceu": " | ".join(partes[2:-1]), "cuidado": partes[-1],
+            "aconteceu": " | ".join(trechos),
+            "cuidado": partes[pos],
             "datas": datas, "vezes": len(datas) + sum(map(int, VEZES.findall(partes[0]))),
             "arquivo": arquivo, "linha": i,
         })
@@ -416,6 +498,31 @@ def gravar(caminho, dados):
             insistir(os.remove, temporario)
 
 
+def tabela_destino(dados):
+    """Cabeçalho (nomes normalizados) da primeira tabela de Data, ou None."""
+    linhas = [bruta.decode("utf-8").lstrip("\ufeff").rstrip("\r\n")
+              for bruta in dados.splitlines(True)]
+    _, datadas, _ = _mapear(linhas)
+    return datadas[0][0] if datadas else None
+
+
+def montar_linha(nomes, dia, projeto, aconteceu, cuidado):
+    """Monta a linha Markdown alinhada ao cabeçalho da tabela destino."""
+    if not nomes:
+        partes = [dia, escapar(projeto), escapar(aconteceu), escapar(cuidado)]
+    else:
+        col = indice_cuidado(nomes)
+        pos = len(nomes) - 1 if col is None else col
+        partes = [""] * len(nomes)
+        partes[0] = dia
+        partes[1] = escapar(projeto)
+        pos_aconteceu = indice_aconteceu(nomes, pos)
+        if pos_aconteceu is not None:
+            partes[pos_aconteceu] = escapar(aconteceu)
+        partes[pos] = escapar(cuidado)
+    return "|" + "|".join(" %s " % p if p else " " for p in partes) + "|"
+
+
 def inserir(dados, nova):
     """Põe a linha no topo da primeira tabela de lições, sem mexer no resto."""
     fim_de_linha = b"\r\n" if b"\r\n" in dados else b"\n"
@@ -586,7 +693,6 @@ def nova(args):
     if e_da_skill(destino):
         raise Falha("Este arquivo vem com a skill e não pode ser alterado. "
                     "Use um arquivo seu em --arquivo.")
-    linha = "| %s |" % " | ".join([dia] + [escapar(c) for c in campos])
     with trancar(destino):  # só agora lê: outra sessão pode ter acabado de gravar
         existe = os.path.exists(destino)
         consultar = [] if args.mesmo_assim else [destino] + ([] if args.arquivo else ambiente)
@@ -599,6 +705,9 @@ def nova(args):
             else:
                 dados = "\n".join(("# Lições de orquestração", "") + CABECALHO + ("",))
                 dados = dados.encode("utf-8")
+            linha = montar_linha(
+                tabela_destino(dados), dia, args.projeto, args.aconteceu, args.cuidado
+            )
             gravar(destino, inserir(dados, linha.encode("utf-8")))
     if igual:
         print("Já existe uma lição muito parecida, nada foi gravado:")

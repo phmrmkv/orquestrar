@@ -334,6 +334,50 @@ class ConfereBriefing(unittest.TestCase):
             sorted(titulo for titulo, _ in SECOES),
         )
 
+    def test_parenteses_com_dois_pontos_no_titulo(self):
+        for titulo, linha in (
+            ("OBJETIVO", "OBJETIVO (ex: A): -"),
+            ("ÁREA", "ÁREA (nota: 1):"),
+            ("OBJETIVO", "OBJETIVO (ex: A):\n-"),
+            ("OBJETIVO", "OBJETIVO (ex: A): <uma frase: o que existe no fim e para quê>"),
+            ("ÁREA", "A\u0301REA (nota: 1): -"),
+        ):
+            with self.subTest(rejeita=linha):
+                secoes = [(t, v) for t, v in SECOES if t != titulo]
+                prompt = briefing(secoes, formato="{titulo}: {valor}") + "\n" + linha
+                self.assertEqual(self.citados(evento(prompt)), [titulo])
+
+        for titulo, linha in (
+            ("OBJETIVO", "OBJETIVO (ex: A): corrigir X"),
+            ("OBJETIVO", "OBJETIVO (ex: A)\ncorrigir X"),
+            ("OBJETIVO", "OBJETIVO (ex: A):\ncorrigir X"),
+            ("ÁREA", "A\u0301REA (nota: 1): src/soma.py"),
+        ):
+            with self.subTest(aceita=linha):
+                secoes = [(t, v) for t, v in SECOES if t != titulo]
+                prompt = briefing(secoes, formato="{titulo}: {valor}") + "\n" + linha
+                self.assertIsNone(self.rodar(evento(prompt)))
+
+    def test_parenteses_e_dois_pontos_fullwidth_no_titulo(self):
+        for titulo, linha in (
+            ("OBJETIVO", "OBJETIVO\uff08ex: A\uff09: -"),
+            ("OBJETIVO", "OBJETIVO\uff08ex: A\uff09\uff1a -"),
+            ("OBJETIVO", "OBJETIVO\uff08ex: A\uff09: <uma frase: o que existe no fim e para quê>"),
+        ):
+            with self.subTest(rejeita=linha):
+                secoes = [(t, v) for t, v in SECOES if t != titulo]
+                prompt = briefing(secoes, formato="{titulo}: {valor}") + "\n" + linha
+                self.assertEqual(self.citados(evento(prompt)), [titulo])
+
+        for titulo, linha in (
+            ("OBJETIVO", "OBJETIVO\uff08ex: A\uff09: corrigir X"),
+            ("OBJETIVO", "OBJETIVO\uff08ex: A\uff09\uff1a corrigir X"),
+        ):
+            with self.subTest(aceita=linha):
+                secoes = [(t, v) for t, v in SECOES if t != titulo]
+                prompt = briefing(secoes, formato="{titulo}: {valor}") + "\n" + linha
+                self.assertIsNone(self.rodar(evento(prompt)))
+
 
 def achar_sh():
     git = r"C:\Program Files\Git\usr\bin\sh.exe"

@@ -489,6 +489,153 @@ class Defeitos(Base):
             sugerido = licoes.comando_repetir(duas[0], duas)
             self.assertIn('repetir "%s"' % trecho if trecho else "um trecho que só ela tem", sugerido)
 
+    def test_coluna_cuidado_antes_do_fim_da_tabela(self):
+        texto = (
+            "| Data | Projeto | O que aconteceu | Cuidado | Status |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 01/01/2026 | app | build falhou | rodar npm ci | ativa |\n"
+            r"| 02/01/2026 | app | a \| b | c \| d | ativa |" + "\n"
+            "| 03/01/2026 | app | curto | cuidado curto |\n"
+            "| 04/01/2026 | app | extra | cuidado extra | ativa | nota |\n\n"
+            "| Data | Projeto | Causa | O que aconteceu | Cuidado no briefing | Status | Dono |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| 05/01/2026 | api | cache | build falhou | rodar npm ci | ativa | dono |\n"
+            "| 06/01/2026 | api | so quatro | cuidado na quarta |\n\n"
+            "| Vezes | Projeto | O que aconteceu | Cuidado | Status |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 3 vezes | cli | travou | definir timeout | ativa |\n"
+        )
+        achadas = licoes.extrair(texto, "t.md")
+        self.assertEqual(
+            [(l["aconteceu"], l["cuidado"]) for l in achadas],
+            [
+                ("build falhou", "rodar npm ci"),
+                ("a | b", "c | d"),
+                ("curto", "cuidado curto"),
+                ("extra", "cuidado extra"),
+                ("cache | build falhou", "rodar npm ci"),
+                ("so quatro", "cuidado na quarta"),
+                ("travou", "definir timeout"),
+            ],
+        )
+        legado = (
+            "| Data | Projeto | O que aconteceu | Como evitar |\n"
+            "| --- | --- | --- | --- |\n"
+            "| 01/01/2026 | app | erro | fazer X |\n"
+            "| 02/01/2026 | app | um | dois | tres | fim |\n"
+        )
+        self.assertEqual(
+            [(l["aconteceu"], l["cuidado"]) for l in licoes.extrair(legado, "leg.md")],
+            [("erro", "fazer X"), ("um | dois | tres", "fim")],
+        )
+
+    def test_indice_cuidado_ignora_projeto_e_prioriza_coluna_real(self):
+        casos = (
+            (
+                "| Data | Área de cuidado | O que aconteceu | Cuidado no briefing |\n"
+                "| --- | --- | --- | --- |\n"
+                "| 01/01/2026 | api | build falhou | rodar npm ci |\n",
+                [("api", "build falhou", "rodar npm ci")],
+            ),
+            (
+                "| Data | Projeto | Falta de cuidado | Cuidado no briefing |\n"
+                "| --- | --- | --- | --- |\n"
+                "| 01/01/2026 | api | deploy sem teste | rodar pytest |\n",
+                [("api", "deploy sem teste", "rodar pytest")],
+            ),
+            (
+                "| Data | Projeto | Falta de cuidado | Cuidado | Status |\n"
+                "| --- | --- | --- | --- |\n"
+                "| 01/01/2026 | api | deploy sem teste | rodar pytest | ativa |\n",
+                [("api", "deploy sem teste", "rodar pytest")],
+            ),
+            (
+                "| Data | Área de cuidado | O que aconteceu | Cuidado | Status |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| 01/01/2026 | api | build falhou | rodar npm ci | ativa |\n",
+                [("api", "build falhou", "rodar npm ci")],
+            ),
+            (
+                "| Data | Projeto | O que aconteceu | Cuidado | Status do cuidado |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| 01/01/2026 | api | build falhou | rodar npm ci | revisado |\n",
+                [("api", "build falhou", "rodar npm ci")],
+            ),
+            (
+                "| Data | Área de cuidado | Autor | Mudança |\n"
+                "| --- | --- | --- | --- |\n"
+                "| 01/01/2026 | api | ana | ajuste |\n",
+                [],
+            ),
+        )
+        for md, esperado in casos:
+            lidas = [(l["projeto"], l["aconteceu"], l["cuidado"])
+                     for l in licoes.extrair(md, "x.md")]
+            self.assertEqual(lidas, esperado, md)
+
+    def test_nova_alinha_celulas_ao_cabecalho_da_tabela(self):
+        c2 = self.criar(
+            "| Data | Projeto | Cuidado | Status |\n"
+            "| --- | --- | --- | --- |\n"
+            "| 01/01/2026 | app | rodar npm ci | ativa |\n",
+            "c2.md",
+        )
+        self.assertEqual(self.nova(c2, "Fixar versao")[0], 0)
+        linhas_c2 = self.bytes_de(c2).decode("utf-8").splitlines()
+        self.assertEqual(len(licoes.celulas(linhas_c2[2])), 4)
+        self.assertEqual(
+            [(l["projeto"], l["aconteceu"], l["cuidado"]) for l in self.lidas(c2)],
+            [("cli", "", "Fixar versao"), ("app", "", "rodar npm ci")],
+        )
+        self.assertEqual(
+            self.rodar("repetir", "Fixar versao", "--data", "11/03/2026",
+                       "--arquivo", c2, "--sem-gerais")[0],
+            0,
+        )
+        self.assertEqual(self.lidas(c2)[0]["vezes"], 2)
+
+        t5 = self.criar(
+            "| Data | Projeto | O que aconteceu | Cuidado | Status |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 01/01/2026 | app | build falhou | rodar npm ci | ativa |\n",
+            "t5.md",
+        )
+        self.assertEqual(self.nova(t5, "definir timeout")[0], 0)
+        linhas_t5 = self.bytes_de(t5).decode("utf-8").splitlines()
+        self.assertEqual(len(licoes.celulas(linhas_t5[2])), 5)
+        self.assertEqual(
+            [(l["projeto"], l["aconteceu"], l["cuidado"]) for l in self.lidas(t5)],
+            [("cli", "Quebrou", "definir timeout"), ("app", "build falhou", "rodar npm ci")],
+        )
+
+        t6 = self.criar(
+            "| Data | Projeto | Causa | O que aconteceu | Cuidado | Status |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| 01/01/2026 | app | cache | build falhou | rodar npm ci | ativa |\n",
+            "t6.md",
+        )
+        self.assertEqual(self.nova(t6, "Fixar versao")[0], 0)
+        linhas_t6 = self.bytes_de(t6).decode("utf-8").splitlines()
+        self.assertEqual(len(licoes.celulas(linhas_t6[2])), 6)
+        self.assertEqual(
+            linhas_t6[2],
+            "| 10/03/2026 | cli | | Quebrou | Fixar versao | |",
+        )
+        self.assertEqual(
+            [(l["projeto"], l["aconteceu"], l["cuidado"]) for l in self.lidas(t6)],
+            [("cli", "Quebrou", "Fixar versao"), ("app", "cache | build falhou", "rodar npm ci")],
+        )
+        self.assertEqual(
+            self.rodar("repetir", "Fixar versao", "--data", "11/03/2026",
+                       "--arquivo", t6, "--sem-gerais")[0],
+            0,
+        )
+        linhas_t6_pos = self.bytes_de(t6).decode("utf-8").splitlines()
+        self.assertEqual(
+            linhas_t6_pos[2],
+            "| 10/03/2026, 11/03/2026 | cli | | Quebrou | Fixar versao | |",
+        )
+
 
 class TabelaCerta(Base):
     """Nem toda tabela que começa em "Data" é de lições."""
@@ -522,6 +669,28 @@ class TabelaCerta(Base):
         caminho = self.criar(cabecalho + linha)
         self.assertEqual(self.nova(caminho)[0], 0)
         self.assertEqual(self.texto_de(caminho), cabecalho + NOVA + linha)
+
+    def test_nova_com_cuidado_antes_do_que_aconteceu(self):
+        cabecalho = CABECALHO.replace(
+            "O que aconteceu | Cuidado no briefing", "Cuidado no briefing | O que aconteceu")
+        caminho = self.criar(cabecalho)
+        self.assertEqual(self.nova(caminho)[0], 0)
+        self.assertEqual(
+            self.texto_de(caminho),
+            cabecalho + "| 10/03/2026 | cli | Fixar a versão da ferramenta | Quebrou |\n",
+        )
+
+    def test_montar_linha_sem_coluna_rotulada_aconteceu(self):
+        for nomes, esperado in (
+                (["cuidado"], "| hoje | cli | ajustar |"),
+                (["cuidado", "erro", "extra"], "| hoje | cli | ajustar | quebrou | |"),
+                (["extra", "erro", "cuidado"], "| hoje | cli | | quebrou | ajustar |")):
+            with self.subTest(nomes=nomes):
+                self.assertEqual(
+                    licoes.montar_linha(["data", "projeto"] + nomes, "hoje", "cli",
+                                       "quebrou", "ajustar"),
+                    esperado,
+                )
 
     def test_sem_cuidado_vale_a_primeira_de_data_e_projeto(self):
         primeira = self.HISTORICO + "| **Data** | Projeto | Erro | Lição |\n|---|---|---|---|\n"

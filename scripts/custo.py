@@ -130,7 +130,7 @@ def achar_sessao(sessao=None):
 
 def linhas_json(caminho, quebradas):
     """Lê linha a linha; linha inválida é contada e ignorada."""
-    with open(caminho, encoding="utf-8", errors="replace") as arquivo:
+    with open(caminho, encoding="utf-8-sig", errors="replace") as arquivo:
         for linha in arquivo:
             if not linha.strip():
                 continue
@@ -148,77 +148,119 @@ def instante(texto):
         return None
     try:
         return datetime.fromisoformat(texto.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return None
 
 
-def _numero(valor):
-    return valor if isinstance(valor, (int, float)) else 0
+def _identificador(valor):
+    # Em Python, True, 1 e 1.0 são a mesma chave. Aceite só IDs de texto ou inteiros.
+    return valor if type(valor) in (str, int) and valor else None
+
+
+def _texto(valor):
+    return valor if isinstance(valor, str) and valor else None
+
+
+def _numero(valor, invalidas):
+    if valor is None:
+        return 0
+    # Inteiros interoperáveis em JSON (RFC 8259, seção 6), sem aceitar booleanos.
+    if type(valor) is int or (isinstance(valor, float) and valor.is_integer()):
+        if 0 <= valor <= 2**53 - 1:
+            return int(valor)
+    if invalidas is not None:
+        invalidas[0] += 1
+    return 0
 
 
 # Tipos de usage.iterations que a API cobra fora do total do topo.
 FORA_DO_TOPO = ("advisor_message", "compaction")
 
 
-def _valores(uso):
+def _valores(uso, invalidas):
     """Os números de um bloco de usage, na ordem de CAMPOS."""
     detalhe = uso.get("cache_creation")
     detalhe = detalhe if isinstance(detalhe, dict) else {}
-    return [_numero(uso.get("input_tokens")),
-            _numero(uso.get("cache_creation_input_tokens")),
-            _numero(detalhe.get("ephemeral_5m_input_tokens")),
-            _numero(detalhe.get("ephemeral_1h_input_tokens")),
-            _numero(uso.get("cache_read_input_tokens")),
-            _numero(uso.get("output_tokens"))]
+    return [_numero(uso.get("input_tokens"), invalidas),
+            _numero(uso.get("cache_creation_input_tokens"), invalidas),
+            _numero(detalhe.get("ephemeral_5m_input_tokens"), invalidas),
+            _numero(detalhe.get("ephemeral_1h_input_tokens"), invalidas),
+            _numero(uso.get("cache_read_input_tokens"), invalidas),
+            _numero(uso.get("output_tokens"), invalidas)]
 
 
 def _maiores(a, b):
     return [max(x, y) for x, y in zip(a, b)]
 
 
-def ler_transcript(caminho, desde, quebradas, descricoes=None):
-    """Devolve ({message.id: (modelo, usage, extras)}, duração em segundos).
+def ler_transcript(caminho, desde, quebradas, descricoes=None, *,
+                   referencias_da_sessao=None, invalidas=None, sem_data=None):
+    """Devolve ({id da resposta ou referência provisória: (modelo, usage, extras)}, duração em segundos).
 
     `extras` é {posição em usage.iterations: (modelo, usage)} do que o topo não inclui.
 
     A mesma resposta aparece em várias linhas: fica o maior valor de cada campo.
     Se `descricoes` vier, recolhe nela {agentId: descrição} das chamadas de agente.
+    Com `referencias_da_sessao`, registra os IDs e adia a conciliação para o conjunto.
     """
     respostas = {}
+    ids_por_referencia, refs_parciais = ({}, {}) if referencias_da_sessao is None else referencias_da_sessao
     primeiro = ultimo = None
     for obj in linhas_json(caminho, quebradas):
         if descricoes is not None:
             retorno = obj.get("toolUseResult")
-            if isinstance(retorno, dict) and retorno.get("agentId") and retorno.get("description"):
+            if isinstance(retorno, dict) and _texto(retorno.get("agentId")) and _texto(retorno.get("description")):
                 descricoes[retorno["agentId"]] = retorno["description"]
         quando = instante(obj.get("timestamp"))
-        if desde is not None and (quando is None or quando < desde):
-            continue
-        if quando is not None:
+        no_recorte = desde is None or (quando is not None and quando >= desde)
+        if no_recorte and quando is not None:
             primeiro = quando if primeiro is None else min(primeiro, quando)
             ultimo = quando if ultimo is None else max(ultimo, quando)
         msg = obj.get("message")
         if obj.get("type") != "assistant" or not isinstance(msg, dict):
             continue
         uso = msg.get("usage")
-        modelo = msg.get("model")
+        modelo = _texto(msg.get("model"))
         if not isinstance(uso, dict) or modelo == "<synthetic>":
             continue
-        novo = _valores(uso)
-        chave = msg.get("id") or obj.get("requestId") or obj.get("uuid")
+        # Uma referência provisória não é um message.id, mesmo que o texto coincida.
+        mid = _identificador(msg.get("id"))
+        referencias = [(campo, obj[campo]) for campo in ("requestId", "uuid")
+                       if _identificador(obj.get(campo))]
+        if mid:
+            for referencia in referencias:
+                ids_por_referencia.setdefault(referencia, set()).add(mid)
+        elif referencias:
+            # Cópias da mesma parcial podem trazer referências adicionais.
+            refs_parciais.setdefault(referencias[0], set()).update(referencias)
+        if not no_recorte:
+            # A cópia fora do recorte só identifica vínculos. Não traz uso ou duração.
+            if quando is None and sem_data is not None:
+                sem_data[0] += 1
+            continue
+        novo = _valores(uso, invalidas)
+        # Sem nenhuma referência, não há como ligar a linha a outra resposta.
+        chave = mid or (referencias[0] if referencias else ("linha", object()))
         extras = {}
         if chave in respostas:
-            _, anterior, extras = respostas[chave]
+            modelo_anterior, anterior, extras = respostas[chave]
+            modelo = modelo or modelo_anterior
             novo = _maiores(novo, anterior)
         iteracoes = uso.get("iterations")
         for posicao, item in enumerate(iteracoes if isinstance(iteracoes, list) else []):
             if not isinstance(item, dict) or item.get("type") not in FORA_DO_TOPO:
                 continue
-            valores = _valores(item)
+            valores = _valores(item, invalidas)
+            modelo_extra = _texto(item.get("model"))
             if posicao in extras:
-                valores = _maiores(valores, extras[posicao][1])
-            extras[posicao] = (item.get("model") or modelo or "?", valores)
+                anterior_extra, numeros = extras[posicao]
+                valores = _maiores(valores, numeros)
+                if anterior_extra != "?":
+                    modelo_extra = modelo_extra or anterior_extra
+            extras[posicao] = (modelo_extra or "?", valores)
         respostas[chave] = (modelo or "?", novo, extras)
+    if referencias_da_sessao is None:
+        _conciliar_referencias({chave: (0, respostas) for chave in respostas}, ids_por_referencia, refs_parciais)
     duracao = ultimo - primeiro if primeiro is not None else 0
     return respostas, duracao
 
@@ -235,7 +277,8 @@ def somar(respostas, duracao):
             for campo, valor in zip(CAMPOS, (entrada, escrita, escrita - e1h, e1h, leitura, saida)):
                 total[campo] += valor
         modelos[modelo] += 1
-        conselheiros.extend(m for m, _ in extras.values())
+        # Só use o modelo principal depois de conciliar todas as cópias.
+        conselheiros.extend(modelo if m == "?" else m for m, _ in extras.values())
     total["respostas"] = sum(modelos.values())
     nomes = [m for m, _ in modelos.most_common()]
     nomes += sorted(set(conselheiros) - set(nomes))
@@ -258,41 +301,134 @@ def descricoes_em_disco(pasta_sessao, arquivos, quebradas):
     for raiz, _, nomes in os.walk(pasta_sessao):
         if "journal.jsonl" in nomes:
             for obj in linhas_json(os.path.join(raiz, "journal.jsonl"), quebradas):
-                if obj.get("agentId") and obj.get("label"):
+                if _texto(obj.get("agentId")) and _texto(obj.get("label")):
                     achadas[obj["agentId"]] = obj["label"]
     for caminho in arquivos:
         try:
-            with open(caminho[:-len(".jsonl")] + ".meta.json", encoding="utf-8") as arquivo:
+            with open(caminho[:-len(".jsonl")] + ".meta.json", encoding="utf-8-sig") as arquivo:
                 descricao = json.load(arquivo).get("description")
         except (OSError, ValueError, AttributeError):
             continue
-        if descricao:
+        if _texto(descricao):
             achadas[os.path.basename(caminho)[len("agent-"):-len(".jsonl")]] = descricao
     return achadas
 
 
+def _mesclar_respostas(anterior, nova):
+    modelo, valores, extras = anterior
+    novo_modelo, novos_valores, novos_extras = nova
+    for posicao, (modelo_extra, valor_extra) in novos_extras.items():
+        if posicao in extras:
+            modelo_anterior, valor_anterior = extras[posicao]
+            if modelo_anterior != "?":
+                modelo_extra = modelo_anterior
+            valor_extra = _maiores(valor_anterior, valor_extra)
+        extras[posicao] = (modelo_extra, valor_extra)
+    return (modelo if modelo != "?" else novo_modelo, _maiores(valores, novos_valores), extras)
+
+
+def _agrupar_parciais(donos, refs_parciais):
+    # Uma cópia tardia pode ligar duas parciais antes separadas por requestId e uuid.
+    vizinhos = {}
+    for chave, refs in refs_parciais.items():
+        vizinhos.setdefault(chave, set()).update(refs)
+        for ref in refs:
+            vizinhos.setdefault(ref, set()).add(chave)
+
+    # A primeira ocorrência continua dona do grupo, independentemente da busca.
+    grupos = {}
+    primeira = {}
+    # Vínculos fora do recorte podem unir grupos, mas só uma linha nele pode ser dona.
+    for chave in donos:
+        if chave not in refs_parciais:
+            continue
+        if chave in primeira:
+            destino = primeira[chave]
+            _, anteriores = donos[destino]
+            _, atuais = donos[chave]
+            anteriores[destino] = _mesclar_respostas(anteriores[destino], atuais.pop(chave))
+            continue
+        grupo = grupos[chave] = set()
+        pilha = [chave]
+        while pilha:
+            ref = pilha.pop()
+            if ref not in grupo:
+                grupo.add(ref)
+                primeira[ref] = chave
+                pilha.extend(vizinhos[ref])
+    return grupos
+
+
+def _conciliar_referencias(donos, ids_por_referencia, refs_parciais):
+    # Só depois de ler todos os arquivos sabemos se as referências concordam.
+    ambiguos = 0
+    for referencia, grupo in _agrupar_parciais(donos, refs_parciais).items():
+        ids = {mid for ref in grupo for mid in ids_por_referencia.get(ref, ())}
+        if len(ids) > 1:
+            ambiguos += 1
+            continue
+        if not ids:
+            continue
+        mid, = ids
+        ordem_ref, parciais = donos[referencia]
+        if mid not in donos:
+            # O ID só apareceu fora do recorte. A primeira parcial incluída o representa.
+            parciais[mid] = parciais.pop(referencia)
+            donos[mid] = donos[referencia]
+            continue
+        ordem_id, finais = donos[mid]
+        resposta = _mesclar_respostas(finais[mid], parciais.pop(referencia))
+        # Outra referência (uuid ou requestId) pode completar a mesma resposta.
+        if ordem_ref < ordem_id:
+            del finais[mid]
+            donos[mid] = donos[referencia]
+            parciais[mid] = resposta
+        else:
+            finais[mid] = resposta
+    return ambiguos
+
+
 def analisar(caminho, desde=None):
     quebradas = [0]
+    invalidas = [0]
+    sem_data = [0]
     pasta_sessao = caminho[:-len(".jsonl")]
     do_coordenador = {}
-    respostas, duracao = ler_transcript(caminho, desde, quebradas, do_coordenador)
-    vistos = set(respostas)
-    coordenador = somar(respostas.values(), duracao)
-    coordenador.update(frente="coordenador", id=None)
+    referencias = ({}, {})
+    respostas_coord, duracao_coord = ler_transcript(
+        caminho, desde, quebradas, do_coordenador, referencias_da_sessao=referencias,
+        invalidas=invalidas, sem_data=sem_data)
+    donos = {chave: (0, respostas_coord) for chave in respostas_coord}
 
     arquivos = sorted(arquivos_de_agentes(pasta_sessao))
     nomes = dict(do_coordenador)
     nomes.update(descricoes_em_disco(pasta_sessao, arquivos, quebradas))
-    frentes = []
-    for arquivo in arquivos:
+    por_agente = []
+    for ordem, arquivo in enumerate(arquivos, 1):
         agente = os.path.basename(arquivo)[len("agent-"):-len(".jsonl")]
-        respostas, duracao = ler_transcript(arquivo, desde, quebradas)
-        # Um agente derivado pode copiar respostas já contadas: não repete.
-        novas = [v for k, v in respostas.items() if k not in vistos]
-        vistos.update(respostas)
-        if not novas:
+        respostas, duracao = ler_transcript(
+            arquivo, desde, quebradas, referencias_da_sessao=referencias,
+            invalidas=invalidas, sem_data=sem_data)
+        novas = {}
+        for chave, resposta in respostas.items():
+            # Cópias posteriores completam os valores no transcript que registrou a resposta primeiro.
+            if chave in donos:
+                _, dono = donos[chave]
+                dono[chave] = _mesclar_respostas(dono[chave], resposta)
+            else:
+                novas[chave] = resposta
+                donos[chave] = (ordem, novas)
+        if novas:
+            por_agente.append((agente, novas, duracao))
+
+    ambiguos = _conciliar_referencias(donos, *referencias)
+    coordenador = somar(respostas_coord.values(), duracao_coord)
+    coordenador.update(frente="coordenador", id=None)
+    frentes = []
+    for agente, respostas, duracao in por_agente:
+        if not respostas:
             continue
-        linha = somar(novas, duracao)
+        linha = somar(respostas.values(), duracao)
         texto = " ".join(str(nomes.get(agente) or agente).split())
         linha.update(frente="".join(c for c in texto if c.isprintable()), id=agente)
         frentes.append(linha)
@@ -309,6 +445,10 @@ def analisar(caminho, desde=None):
         "total": total,
         "parte_coordenador_pct": parte,
         "linhas_quebradas": quebradas[0],
+        "contagens_invalidas": invalidas[0],
+        "linhas_sem_data_ignoradas": sem_data[0],
+        "grupos_ambiguos": ambiguos,
+        "linhas_sem_identificador": sum(isinstance(k, tuple) and k[0] == "linha" for k in donos),
         "formula": FORMULA,
     }
 
@@ -356,6 +496,21 @@ def tabela(dados):
     saida.append("Fórmula: %s." % FORMULA)
     saida.append(AVISO)
     saida.append("Duração: da primeira à última linha do transcript, com as esperas.")
+    ambiguos = dados["grupos_ambiguos"]
+    if ambiguos:
+        quantidade = "1 grupo de registros" if ambiguos == 1 else "%d grupos de registros" % ambiguos
+        saida.append("A estimativa conta à parte %s com referências a mais de uma resposta. "
+                     "O total pode contar o mesmo uso duas vezes ou deixar parte dele de fora." % quantidade)
+    sem_id = dados["linhas_sem_identificador"]
+    if sem_id:
+        quantidade = "1 linha sem identificador" if sem_id == 1 else "%d linhas sem identificador" % sem_id
+        saida.append("A estimativa conta separadamente %s. Cópias podem inflar o total." % quantidade)
+    if dados["contagens_invalidas"]:
+        saida.append("Contagens de tokens inválidas ignoradas: %d. O total pode estar incompleto."
+                     % dados["contagens_invalidas"])
+    if dados["linhas_sem_data_ignoradas"]:
+        saida.append("Linhas de uso sem data válida ignoradas por --desde: %d. O total pode estar incompleto."
+                     % dados["linhas_sem_data_ignoradas"])
     if dados["linhas_quebradas"]:
         saida.append("Linhas inválidas ignoradas: %d." % dados["linhas_quebradas"])
     return "\n".join(saida)

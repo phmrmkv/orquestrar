@@ -14,9 +14,10 @@ export const meta = {
 //   briefing   o briefing do piloto aprovado, com os mesmos títulos da seção 4 da skill
 //   agente     "orquestrar:frente" quando a skill está instalada como plugin; senão, passe contrato
 //   contrato   caminho completo de agents/frente.md
+//   pasta      pasta base absoluta para comparar caminhos (opcional)
 //   modelo, esforco, modeloConferencia, porLote (1 a 20): opcionais
 const {
-  itens, briefing, agente, contrato,
+  itens, briefing, agente, contrato, pasta,
   modelo = 'sonnet', esforco = 'medium', modeloConferencia = 'sonnet', porLote = 5,
 } = args || {}
 
@@ -36,6 +37,7 @@ const DO_MODELO = new Set([
   'Pare e relate após <N> chamadas, após 2 tentativas sem avanço ou se o trabalho for maior que o descrito.',
 ])
 const TITULO = /^(objetivo|contexto|area|ja descartado|criterios? de aceit(?:e|acao)|orcamento|relatorio|cuidados)\s*(?:\([^)]*\))?\s*(?::(.*))?$/
+const VALOR_TITULO = /^[^(:]*(?:\([^)]*\))?\s*:(.*)$/
 const semAcento = texto => texto.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 const temConteudo = texto => !DO_MODELO.has(texto.trim()) && /[\p{L}\p{N}]/u.test(texto)
 // "criterios de aceitacao" e "criterio de aceite" são o mesmo campo.
@@ -52,7 +54,7 @@ const preenchidos = texto => {
     const achado = semAcento(limpo).match(TITULO)
     if (achado) {
       const marcador = prefixo.trim().replace(/^#+|#+$/g, '').trim() !== ''
-      const valor = achado[2] ? limpo.slice(limpo.indexOf(':') + 1) : ''
+      const valor = achado[2] ? (limpo.normalize('NFKC').match(VALOR_TITULO)?.[1] ?? '') : ''
       // "- Área: vendas" dentro de um campo pode ser conteúdo dele: na dúvida, conta para os dois.
       if (atual && marcador && !emLista && limpo !== limpo.toUpperCase() && temConteudo(valor)) campos.add(atual)
       atual = campo(achado[1])
@@ -74,35 +76,73 @@ const agentes = itens.length + Math.ceil(itens.length / porLote)
 if (agentes > 1000) throw new Error(`São ${agentes} agentes e o teto é 1.000 por execução. Divida os itens em mais de uma.`)
 
 const lista = itens.map((item, i) => {
-  if (typeof item === 'string') return { id: item, arquivos: [item] }
-  const id = String(item.id ?? i + 1)
-  const arquivos = typeof item.arquivos === 'string' ? [item.arquivos] : item.arquivos
+  const dados = typeof item === 'string' ? { id: item, arquivos: [item] } : item
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
+    throw new Error(`Item ${i + 1}: informe um caminho ou um objeto com arquivos.`)
+  }
+  const id = String(dados.id ?? i + 1)
+  const arquivos = typeof dados.arquivos === 'string' ? [dados.arquivos] : dados.arquivos
   // Sem arquivo, a resposta do agente não teria onde ficar: só o veredito volta.
   if (!Array.isArray(arquivos) || !arquivos.length || arquivos.some(a => typeof a !== 'string' || !a.trim())) {
-    throw new Error(`Item "${id}": falta arquivos (lista de caminhos). Item só de leitura grava a resposta num arquivo dele.`)
+    throw new Error(`Item ${i + 1} ("${id}"): falta arquivos (lista de caminhos). Item só de leitura grava a resposta num arquivo dele.`)
   }
-  return { ...item, id, arquivos }
+  return { ...dados, id, arquivos }
 })
 
 // Dois agentes ao mesmo tempo no mesmo arquivo estragam o trabalho dos dois.
-// O caminho vira pedaços, sem ".", barra sobrando nem ".." que dê para resolver.
-const pedacos = caminho => caminho.trim().replace(/\\/g, '/').toLowerCase().split('/').reduce((partes, p, i) => {
-  if (p === '..' && partes.length && !['', '..'].includes(partes[partes.length - 1])) partes.pop()
-  else if (p !== '.' && (p !== '' || i === 0)) partes.push(p)
-  return partes
-}, [])
-// Igual ou pasta que contém. "." contém o que é relativo e não sobe.
-const contem = (a, b) => a.every((p, i) => p === b[i]) && b[a.length] !== '..' && (a.length > 0 || b[0] !== '')
+// Uma raiz conhecida limita até onde ".." pode subir quando o caminho está ancorado.
+const pedacos = (caminho, base = { raiz: '', ancorado: false, partes: [] }) => {
+  const normalizado = caminho.replace(/\\/g, '/').toLowerCase()
+    .replace(/^\/\/\?\/(?=[a-z]:\/)/, '')
+    .replace(/^\/\/\?\/unc\//, '//')
+  const prefixo = normalizado.match(/^(?:\/\/(?![?.]\/)[^/]+\/+[^/]+|[a-z]:\/?|\/{3,}|\/(?!\/))/)?.[0] ?? ''
+  const relativoAoDrive = /^[a-z]:$/.test(prefixo)
+  let { raiz, ancorado } = base
+  let partes = []
+  if (!prefixo || (relativoAoDrive && base.ancorado && `${prefixo}/` === base.raiz)) {
+    partes = [...base.partes]
+  } else if (relativoAoDrive) {
+    raiz = `${prefixo}/`
+    ancorado = false
+  } else {
+    // No Windows, uma barra inicial sem drive usa o drive da base, quando conhecido.
+    raiz = /^\/+$/.test(prefixo)
+      ? (/^[a-z]:\/$/.test(base.raiz) ? base.raiz : '/')
+      : prefixo.replace(/([^/])\/+/g, '$1/')
+    ancorado = true
+  }
+  for (const p of normalizado.slice(prefixo.length).split('/')) {
+    if (!p || p === '.') continue
+    if (p !== '..') partes.push(p)
+    else if (partes.length && partes.at(-1) !== '..') partes.pop()
+    else if (!ancorado) partes.push(p)
+  }
+  return { raiz, ancorado, partes }
+}
+const pastaBase = pasta === undefined ? globalThis.process?.cwd?.() ?? '' : pasta
+const base = pedacos(typeof pastaBase === 'string' ? pastaBase.trim() : '')
+if (pasta !== undefined && !base.ancorado) throw new Error('args.pasta precisa ser um caminho absoluto não vazio')
+
+const contemPartes = (a, b) => a.every((p, i) => p === b[i]) && b[a.length] !== '..'
+const conflitam = (a, b) => {
+  if (a.ancorado !== b.ancorado) {
+    const desancorado = a.ancorado ? b : a
+    // A pasta real pode estar em qualquer lugar dentro da raiz conhecida.
+    return !desancorado.raiz || a.raiz === b.raiz
+  }
+  if (a.raiz !== b.raiz) return !a.raiz || !b.raiz
+  return contemPartes(a.partes, b.partes) || contemPartes(b.partes, a.partes)
+}
 const ids = new Set()
 const vistos = []
 for (const { id, arquivos } of lista) {
   if (ids.has(id)) throw new Error(`O id "${id}" aparece em dois itens. Junte os dois num item só.`)
   ids.add(id)
   for (const arquivo of arquivos) {
-    const partes = pedacos(arquivo)
-    const outro = vistos.find(v => v.id !== id && (contem(v.partes, partes) || contem(partes, v.partes)))
+    const caminho = pedacos(arquivo.trim(), base)
+    const outro = vistos.find(v => v.id !== id && conflitam(v.caminho, caminho))
     if (outro) throw new Error(`"${arquivo}" aparece em dois itens (${outro.id} e ${id}). Junte os dois num item só.`)
-    vistos.push({ id, partes })
+    vistos.push({ id, caminho })
   }
 }
 
