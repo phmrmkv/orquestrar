@@ -10,10 +10,10 @@ Copie o modelo abaixo, apague o que não usa e escreva como quem dá uma ordem. 
 ## Modelos
 - Coordenador: opus. Se a sessão estiver em outro, avise e siga.
 - Frentes: sonnet. Leitura simples: haiku.
-- No máximo 2 frentes em opus ao mesmo tempo.
+- Frentes em opus: a quantidade que eu pedir.
 
 ## Quantidade
-- Até 8 frentes ao mesmo tempo.
+- Frentes ao mesmo tempo: a quantidade que eu pedir.
 - Trabalho pesado (instalação, build, testes de tela): um por vez.
 
 ## O que pode sem perguntar
